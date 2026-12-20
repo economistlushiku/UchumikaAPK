@@ -569,7 +569,7 @@ function vStock(){
    +sec(t('Recent movements'),stockMoves(c));
 }
 function stockMoves(c){const mv=Object.values(D.moves).filter(m=>D.stock[m.item]?.cat===c).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,30);
-  return mv.length?`<table class="stack"><thead><tr><th>${t('Date')}</th><th>${t('Item')}</th><th class="n">${t('Change')}</th><th>${t('Why')}</th><th>${t('By')}</th></tr></thead><tbody>${mv.map(m=>`<tr><td>${fmtD(m.date)}</td><td>${esc(D.stock[m.item]?.name)}</td><td class="n">${m.delta>0?'+':''}${esc(fmtQ(m.delta,m.unit))}</td><td>${t(({bought:'Bought',found:'Found / gift',used:'Used',cooked:'Cooked',adjust:'Corrected'})[m.reason]||m.reason)}${m.note?' · '+esc(m.note):''}</td><td>${esc(nm(m.by))}</td></tr>`).join('')}</tbody></table>`:empty(t('No movements yet.'))}
+  return mv.length?`<table class="stack"><thead><tr><th>${t('Date')}</th><th>${t('Item')}</th><th class="n">${t('Change')}</th><th>${t('Why')}</th><th>${t('By')}</th></tr></thead><tbody>${mv.map(m=>`<tr><td>${fmtD(m.date)}</td><td>${esc(D.stock[m.item]?.name)}</td><td class="n">${m.delta>0?'+':''}${esc(fmtQ(m.delta,m.unit))}</td><td>${t(({bought:'Bought',found:'Already at home',gift:'Gift',paidby:'Paid by someone outside the family',insurance:'Insurance',used:'Used',cooked:'Cooked',adjust:'Corrected'})[m.reason]||m.reason)}${m.note?' · '+esc(m.note):''}</td><td>${esc(nm(m.by))}</td></tr>`).join('')}</tbody></table>`:empty(t('No movements yet.'))}
 async function moveStock(itemId,delta,unit,reason,note,date){
   const s=D.stock[itemId];if(!s)throw new Error(t('Item not found'));
   let q=convert(Number(delta),unit,s.unit);if(q==null)throw new Error(t('That unit cannot be converted to')+' '+unitOf(s));
@@ -792,18 +792,16 @@ const FORMS={
   <div class="catbox" data-cats="medicine" ${v.cat==='medicine'?'':'hidden'}><label>${t('Use')}<select name="status">${opt('active',t('Currently taking'),v.status==='active')}${opt('emergency',t('Stored for emergency'),v.status!=='active')}</select></label></div>
   <div class="catbox" data-cats="medicine food toiletries" ${['medicine','food','toiletries'].includes(v.cat)?'':'hidden'}><label>${t('Expiry date')}<input type="date" name="expiry" value="${esc(v.expiry)}"></label></div>
   <label>${t('Notes')}<input name="notes" maxlength="200" value="${esc(v.notes)}"></label>
-  ${i?'':`<label>${t('How did it come?')}<select name="src">${opt('found',t('Already at home / gift'))}${opt('bought',t('Bought now — record the cost'))}</select></label><div class="srcbox" hidden><label>${t('Cost')} (${cur()})<input type="number" name="cost" min="0" step="any"></label><label>${t('Budget line')}<select name="line">${buyLines()}</select></label></div>`}`},
+  ${i?'':srcFields(v.cat,'found')}`},
   save:async(f,i)=>{let cat=f.get('cat');if(cat==='other'&&!f.get('catOther').trim())throw new Error(t('Please describe the “Other” category.'));
    const o={...(i||{}),id:i?.id||uid(),cat,catOther:f.get('catOther')?.trim()||'',name:f.get('name').trim(),unit:f.get('unit'),unitOther:f.get('unitOther')?.trim()||'',threshold:+f.get('threshold')||0,alertTo:f.getAll('alertTo'),owner:f.get('owner')||'',status:f.get('status')||'',expiry:f.get('expiry')||'',notes:f.get('notes').trim(),by:i?.by||actId,ts:i?.ts||Date.now(),qty:i?i.qty:0};
    const q=+f.get('qty')||0;
    if(i){o.qty=q;await put('stock',o.id,o);if(q!==Number(i.qty))await put('moves',uid(),{item:o.id,delta:q-Number(i.qty||0),unit:o.unit,reason:'adjust',by:actId,date:today(),ts:Date.now()});return}
-   if(f.get('src')==='bought'){const cost=+f.get('cost')||0;await put('stock',o.id,o);D.stock[o.id]=o;await buy(o.id,q,o.unit,cost,f.get('line'),o.name)}
-   else{await put('stock',o.id,{...o,qty:q});if(q)await put('moves',uid(),{item:o.id,delta:q,unit:o.unit,reason:'found',by:actId,date:today(),ts:Date.now()})}}},
+   await put('stock',o.id,o);D.stock[o.id]=o;if(q)await addFromSource(o.id,q,o.unit,f,o.name)}},
  restock:{t:()=>t('Add to stock'),h:id=>{const s=D.stock[id];return`<p><b>${esc(s.name)}</b> · ${t('in stock')}: ${esc(fmtQ(s.qty,unitOf(s)))}</p>
   <div class="two"><label>${t('Quantity')}<input type="number" name="qty" min="0" step="any" required></label><label>${t('Unit')}${unitSel('unit',s.unit)}</label></div>
-  <label>${t('How did it come?')}<select name="src">${opt('bought',t('Bought — record the cost'))}${opt('found',t('Found at home / gift'))}</select></label>
-  <div class="srcbox"><label>${t('Cost')} (${cur()})<input type="number" name="cost" min="0" step="any"></label><label>${t('Budget line')}<select name="line">${buyLines()}</select></label></div>`},
-  save:async(f,id)=>{const q=+f.get('qty');if(!(q>0))throw new Error(t('Enter a quantity.'));if(f.get('src')==='bought')await buy(id,q,f.get('unit'),+f.get('cost')||0,f.get('line'),D.stock[id].name);else await moveStock(id,q,f.get('unit'),'found','')}},
+  ${srcFields(s.cat,'bought')}`},
+  save:async(f,id)=>{const q=+f.get('qty');if(!(q>0))throw new Error(t('Enter a quantity.'));await addFromSource(id,q,f.get('unit'),f,D.stock[id].name)}},
  use:{t:()=>t('Use from stock'),h:id=>{const s=D.stock[id];return`<p><b>${esc(s.name)}</b> · ${t('in stock')}: ${esc(fmtQ(s.qty,unitOf(s)))}</p>
   <div class="two"><label>${t('Quantity used')}<input type="number" name="qty" min="0" step="any" required></label><label>${t('Unit')}${unitSel('unit',s.unit)}</label></div><label>${t('Note')}<input name="note" maxlength="120"></label>`},
   save:async(f,id)=>{const q=+f.get('qty');if(!(q>0))throw new Error(t('Enter a quantity.'));await moveStock(id,-q,f.get('unit'),'used',f.get('note').trim())}},
@@ -863,10 +861,23 @@ const indRow=(x,k)=>`<div class="indrow"><input type="hidden" name="ind_id" valu
 const useRow=food=>`<div class="indrow"><select name="u_item">${opt('',t('Item'))}${food.map(s=>opt(s.id,s.name+' ('+fmtQ(s.qty,unitOf(s))+')')).join('')}</select><input name="u_qty" type="number" min="0" step="any" placeholder="${t('Amount')}">${unitSel('u_unit','g')}</div>`;
 const logInput=a=>a.type==='number'?`<label>${t('Amount')}${a.unit?' ('+esc(a.unit)+')':''}<input type="number" name="val" step="any" required></label>`:a.type==='text'?`<label>${t('Statement')}<textarea name="text" maxlength="500"></textarea></label>`:`<label>${t('Done?')}<select name="done">${opt('1',t('Yes, done'))}${opt('0',t('No, not done'))}</select></label>`;
 const buyLines=()=>opt('',t('Not in the plan'))+items('budget').filter(l=>l.month===month&&st(l)==='approved'&&l.dir!=='in'&&(l.group||'general')==='general'&&(l.scope!=='personal'||l.owner===actId||isAdmin())).map(l=>opt(l.id,itemTitle(l)+' · '+t('left')+' '+money(l.amt-lineSpent(l)),/food/i.test(l.cat)&&false)).join('');
-async function buy(itemId,q,unit,cost,line,name){
-  const l=D.items[line];const s={id:uid(),by:actId,for:actId,ts:Date.now(),dir:'out',date:today(),amt:cost,line:line||'',cat:l?l.cat:'Household items & repairs',catOther:'',personal:false,followed:!!l,reason:l?'':t('Stock purchase'),note:name,stock:{item:itemId,qty:q,unit},status:'ok'};
+const SOURCES=[['found','Already at home'],['gift','Gift'],['bought','Bought — record the cost'],['paidby','Paid by someone outside the family'],['insurance','Insurance']];
+const srcOpts=(cat,def)=>SOURCES.filter(([k])=>k!=='insurance'||cat==='medicine').map(([k,l])=>opt(k,t(l),k===def)).join('');
+const srcFields=(cat,def)=>`<label>${t('How did it come?')}<select name="src">${srcOpts(cat,def)}</select></label>
+  <div class="srcbox" data-src="bought"><label>${t('Cost')} (${cur()})<input type="number" name="cost" min="0" step="any"></label><label>${t('Budget line')}<select name="line">${buyLines()}</select></label></div>
+  <div class="srcbox" data-src="gift"><label>${t('Given by (optional)')}<input name="giver" maxlength="80"></label></div>
+  <div class="srcbox" data-src="paidby"><label>${t('Who paid (name)')}<input name="payer" maxlength="80"></label><label>${t('Value, for the record (optional)')} (${cur()})<input type="number" name="pval" min="0" step="any"></label></div>
+  <div class="srcbox" data-src="insurance"><label>${t('Insurance (name)')}<input name="insurer" maxlength="80" placeholder="${t('e.g. NHIF, Jubilee')}"></label><label>${t('Co-payment paid by the family (if any)')} (${cur()})<input type="number" name="copay" min="0" step="any"></label><label>${t('Budget line for the co-payment')}<select name="coline">${buyLines()}</select></label></div>`;
+async function addFromSource(id,q,unit,f,name){const src=f.get('src')||'found';
+  if(src==='bought')return buy(id,q,unit,+f.get('cost')||0,f.get('line'),name);
+  if(src==='paidby'){const who=String(f.get('payer')||'').trim();if(!who)throw new Error(t('Write the name of the person who paid.'));const v=+f.get('pval')||0;return moveStock(id,q,unit,'paidby',who+(v?' · '+money(v):''))}
+  if(src==='insurance'){const ins=String(f.get('insurer')||'').trim(),cp=+f.get('copay')||0;if(cp>0)return buy(id,q,unit,cp,f.get('coline'),name+' · '+t('Insurance')+(ins?' ('+ins+')':''),'insurance',ins);return moveStock(id,q,unit,'insurance',ins)}
+  if(src==='gift')return moveStock(id,q,unit,'gift',String(f.get('giver')||'').trim());
+  return moveStock(id,q,unit,'found','')}
+async function buy(itemId,q,unit,cost,line,name,reason='bought',rnote){
+  const l=D.items[line];const s={id:uid(),by:actId,for:actId,ts:Date.now(),dir:'out',date:today(),amt:cost,line:line||'',cat:l?l.cat:'Household items & repairs',catOther:'',personal:false,followed:!!l,reason:l?'':t('Stock purchase'),note:name,stock:{item:itemId,qty:q,unit,reason,note:rnote||name},status:'ok'};
   if(!isAdmin()&&cost>0&&(!l||cost>l.amt-lineSpent(l))){s.status='pending';await put('spend',s.id,s);toast(t('The purchase is above the budget, so it waits for the heads’ approval. Stock will be added when approved.'));return}
-  if(cost>0)await put('spend',s.id,s);await moveStock(itemId,q,unit,'bought',name)}
+  if(cost>0)await put('spend',s.id,s);await moveStock(itemId,q,unit,reason,rnote??name)}
 function openForm(kind,arg,extra={}){
   const F=FORMS[kind];const it=['budget','goal','activity','meal'].includes(kind)&&arg?D.items[arg]:kind==='stockitem'&&arg?D.stock[arg]:arg;
   curForm={kind,arg};
@@ -879,7 +890,7 @@ function openForm(kind,arg,extra={}){
     const b=fm.querySelector('[type=submit]');b.disabled=true;b.textContent=t('Saving…');
     try{await F.save(fd,it);closeForm();toast(t('Saved'));sched()}catch(x){$('#dlgE').textContent=authErr(x);b.disabled=false;b.textContent=t('Save')}};
 }
-function syncSrc(){const s=$('#dlgF [name=src]');const box=$('#dlgF .srcbox');if(s&&box)box.hidden=s.value!=='bought'}
+function syncSrc(){const s=$('#dlgF [name=src]');document.querySelectorAll('#dlgF .srcbox').forEach(b=>b.hidden=!s||b.dataset.src!==s.value)}
 function closeForm(){$('#ov').hidden=true;$('#dlg').innerHTML='';curForm=null}
 $('#ov').addEventListener('click',e=>{if(e.target.id==='ov')closeForm()});
 addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#ov').hidden)closeForm()});
@@ -905,7 +916,7 @@ document.addEventListener('click',async e=>{
   case'approve':{const i={...D.items[id],status:'approved',hnote:''};await put('items',id,i);D.items[id]=i;toast(t('Approved'));break}
   case'reject':openForm('reject',id);break;
   case'aud':openForm('aud',id);break;
-  case'spendok':{const s={...D.spend[id],status:'ok',approvedBy:actId};await put('spend',id,s);if(s.stock)await moveStock(s.stock.item,s.stock.qty,s.stock.unit,'bought',s.note);toast(t('Approved'));break}
+  case'spendok':{const s={...D.spend[id],status:'ok',approvedBy:actId};await put('spend',id,s);if(s.stock)await moveStock(s.stock.item,s.stock.qty,s.stock.unit,s.stock.reason||'bought',s.stock.note??s.note);toast(t('Approved'));break}
   case'spendno':await put('spend',id,{...D.spend[id],status:'rejected'});break;
   case'reqbought':await put('requests',id,{...D.requests[id],status:'bought'});break;
   case'reqdecline':await put('requests',id,{...D.requests[id],status:'declined'});break;
@@ -943,7 +954,7 @@ document.addEventListener('change',e=>{
   if(el.name==='pos'){const ac=defAccess(el.value);f.querySelectorAll('[name=access]').forEach(c=>c.checked=!!ac[c.value])}
   if(el.dataset.toggle==='ownerbox'){const b=f.querySelector('.ownerbox');if(b)b.hidden=el.value!=='personal'}
   if(el.dataset.toggleInactive){f.querySelector('.actbox').hidden=el.value==='1'}
-  if(el.dataset.toggleCat){f.querySelectorAll('.catbox').forEach(b=>b.hidden=!b.dataset.cats.split(' ').includes(el.value))}
+  if(el.dataset.toggleCat){f.querySelectorAll('.catbox').forEach(b=>b.hidden=!b.dataset.cats.split(' ').includes(el.value));const sr=f.querySelector('[name=src]');if(sr){const v=sr.value;sr.innerHTML=srcOpts(el.value,v==='insurance'&&el.value!=='medicine'?'found':v);syncSrc()}}
   if(el.name==='src')syncSrc();
   if(el.id==='aFreq'){f.querySelectorAll('.fbox').forEach(b=>b.hidden=!b.dataset.f.split(' ').includes(el.value))}
   if(el.id==='rFreq'){f.querySelectorAll('.rbox').forEach(b=>b.hidden=!b.dataset.f.split(' ').includes(el.value))}

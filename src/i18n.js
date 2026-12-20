@@ -124,5 +124,17 @@ export const SW = {
 "unread messages":"jumbe hazijasomwa","until":"hadi",
 "First child":"Mtoto wa kwanza","Second child":"Mtoto wa pili","Third child":"Mtoto wa tatu","Fourth child":"Mtoto wa nne","Fifth child":"Mtoto wa tano","Sixth child":"Mtoto wa sita","Seventh child":"Mtoto wa saba","Eighth child":"Mtoto wa nane","Ninth child":"Mtoto wa tisa","Tenth child":"Mtoto wa kumi",
 "Eleventh child":"Mtoto wa kumi na moja","Twelfth child":"Mtoto wa kumi na mbili","Thirteenth child":"Mtoto wa kumi na tatu","Fourteenth child":"Mtoto wa kumi na nne","Fifteenth child":"Mtoto wa kumi na tano","Sixteenth child":"Mtoto wa kumi na sita","Seventeenth child":"Mtoto wa kumi na saba",
-"Eighteenth child":"Mtoto wa kumi na nane","Nineteenth child":"Mtoto wa kumi na tisa","Twentieth child":"Mtoto wa ishirini"
+"Eighteenth child":"Mtoto wa kumi na nane","Nineteenth child":"Mtoto wa kumi na tisa","Twentieth child":"Mtoto wa ishirini",
+"Already at home":"Kilikuwepo nyumbani",
+"Gift":"Zawadi",
+"Paid by someone outside the family":"Kimelipiwa na mtu nje ya familia",
+"Insurance":"Bima",
+"Given by (optional)":"Kimetolewa na (si lazima)",
+"Who paid (name)":"Aliyelipa (jina)",
+"Value, for the record (optional)":"Thamani, kwa kumbukumbu (si lazima)",
+"Insurance (name)":"Bima (jina)",
+"e.g. NHIF, Jubilee":"mf. NHIF, Jubilee",
+"Co-payment paid by the family (if any)":"Malipo ya nyongeza yaliyolipwa na familia (kama yapo)",
+"Budget line for the co-payment":"Kipengele cha bajeti cha malipo ya nyongeza",
+"Write the name of the person who paid.":"Andika jina la mtu aliyelipa."
 };
