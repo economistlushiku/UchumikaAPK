@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -34,7 +34,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon || (echo "Retrying after a pause"; sleep 45; ./gradlew assembleDebug --no-daemon --refresh-dependencies)
           cp app/build/outputs/apk/debug/app-debug.apk ../Uchumika.apk
       - uses: actions/upload-artifact@v4
         with:
