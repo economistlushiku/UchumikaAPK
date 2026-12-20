@@ -5,8 +5,11 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function myEmail() { return request.auth.token.email.lower(); }
     function mem(fid) { return /databases/$(database)/documents/users/$(request.auth.uid)/fams/$(fid); }
-    function linked(fid) { return signedIn() && exists(mem(fid)); }
-    function mid(fid) { return get(mem(fid)).data.mid; }
+    function root() { return /databases/$(database)/documents/users/$(request.auth.uid); }
+    // Accounts not yet opened in version 2.4 still carry their family in users/{uid} (fid, mid).
+    function legacy(fid) { return exists(root()) && get(root()).data.get('fid', '') == fid; }
+    function linked(fid) { return signedIn() && (exists(mem(fid)) || legacy(fid)); }
+    function mid(fid) { return exists(mem(fid)) ? get(mem(fid)).data.mid : get(root()).data.get('mid', ''); }
     function fam(fid) { return get(/databases/$(database)/documents/families/$(fid)).data; }
     function isHead(fid) { return signedIn() && fam(fid).headUid == request.auth.uid; }
     function isAdmin(fid) { return signedIn() && (fam(fid).headUid == request.auth.uid || (fam(fid).get('deputyUid', '') != '' && fam(fid).get('deputyUid', '') == request.auth.uid)); }
@@ -17,7 +20,10 @@ service cloud.firestore {
 
     // A person's own account record, their family memberships, and each family's private password check.
     match /users/{uid} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read: if signedIn() && (request.auth.uid == uid || (resource != null && isAdmin(od().get('fid', ''))));
+      allow create: if signedIn() && (request.auth.uid == uid || isAdmin(nd().get('fid', '')));
+      allow update: if signedIn() && request.auth.uid == uid;
+      allow delete: if signedIn() && (request.auth.uid == uid || isAdmin(od().get('fid', '')));
       match /fams/{fid} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
         allow create: if signedIn() && nd().mid is string && (isAdmin(fid)

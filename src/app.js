@@ -316,7 +316,7 @@ async function onUser(u,opt={}){
 }
 async function openFamily(target,my){const u=user;
   link=target;fid=target.fid;myMid=target.mid;markOpen(fid);lsSet('uch-cur-'+u.uid,fid);
-  setDoc(doc(db,'users',u.uid),{cur:fid,email:String(u.email||'').toLowerCase()},{merge:true}).catch(()=>{});
+  setDoc(doc(db,'users',u.uid),{cur:fid,email:String(u.email||'').toLowerCase()}).catch(()=>{}); // also clears the first-version link
   const got=new Set(),need=COLS.length+1;
   const tm=setTimeout(()=>{if(!ready){failMsg=t('Still connecting… check your internet connection.');render()}},12000);
   const mark=k=>{got.add(k);if(!ready&&got.size>=need){ready=true;failMsg='';clearTimeout(tm)}if(ready)sched()};
@@ -474,6 +474,7 @@ async function deleteFamily(){
   for(const id of Object.keys(D.chats))if(D.chats[id].by===myMid||D.chats[id].room==='family')await add(fref('chats',id));
   for(const m of ms){if(m.email)await add(doc(db,'invites',invId(fid,m.email)));if(m.uid)await add(doc(db,'users',m.uid,'fams',fid))}
   await flush();
+  for(const m of ms)if(m.uid&&m.uid!==user.uid)await hdel(doc(db,'users',m.uid)).catch(()=>{}); // first-version links that point here
   for(const m of ms)await add(fref('members',m.id));await flush();
   await hdel(doc(db,'families',fid));await hdel(doc(db,'users',user.uid,'keys',fid)).catch(()=>{});
   lsSet(keyKey(fid),null);lsSet('uch-cur-'+user.uid,null);lsSet('uch-as',null);closeForm();toast(t('The family has been deleted.'));await onUser(user)}
@@ -1037,7 +1038,7 @@ document.addEventListener('click',async e=>{
   case'invite':{b.disabled=true;const r=await invite(D.members[id]);if(r!=='existing')toast(t('Invitation sent to')+' '+D.members[id].email);break}
   case'delitem':confirmDo(t('Delete this item?'),t('It will be removed for everyone.'),()=>del('items',id),t('Delete'));break;
   case'delrec':confirmDo(t('Delete this entry?'),t('This cannot be undone.'),()=>del(b.dataset.c,id),t('Delete'));break;
-  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{needNet();const m=D.members[id];if(m?.uid)await hdel(doc(db,'users',m.uid,'fams',fid));if(m?.email)await hdel(doc(db,'invites',invId(fid,m.email))).catch(()=>{});if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
+  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{needNet();const m=D.members[id];if(m?.uid){await hdel(doc(db,'users',m.uid,'fams',fid));await hdel(doc(db,'users',m.uid)).catch(()=>{})}if(m?.email)await hdel(doc(db,'invites',invId(fid,m.email))).catch(()=>{});if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
   case'execute':confirmDo(t('Start execution for')+' '+monLabel(month)+'?',t('Members can now record against the plan. Pending items stay pending until you approve them one by one.'),()=>setDoc(fref('phases',month),{state:'execution',at:Date.now()}),t('Start'));break;
   case'reopen':confirmDo(t('Back to planning for')+' '+monLabel(month)+'?',t('Approved items stay approved.'),()=>setDoc(fref('phases',month),{state:'planning',at:Date.now()}),t('Confirm'));break;
   case'viewas':lsSet('uch-as',id);location.hash='home';render();break;
