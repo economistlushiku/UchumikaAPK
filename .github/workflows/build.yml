@@ -27,7 +27,7 @@ jobs:
       - run: npm run build
       - run: npx cap add android
       - name: App icon
-        run: npx @capacitor/assets generate --android --iconBackgroundColor "#0b5d63" --splashBackgroundColor "#0b5d63"
+        run: npx @capacitor/assets generate --android --iconBackgroundColor "#000000" --splashBackgroundColor "#000000" --iconBackgroundColorDark "#000000" --splashBackgroundColorDark "#000000"
         continue-on-error: true
       - run: npx cap sync android
       - name: Build APK
@@ -47,6 +47,46 @@ jobs:
           name: Uchumika build ${{ github.run_number }}
           files: Uchumika.apk
           make_latest: true
+
+  windows:
+    name: Windows PC app
+    needs: android
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install
+      - run: npm run build
+      - name: Prepare desktop folder
+        shell: bash
+        run: |
+          mkdir desk
+          cp -r www desk/www
+          mkdir desk/electron
+          cp electron/main.js electron/icon.png electron/icon.ico desk/electron/
+          cp electron/package.json desk/package.json
+      - name: Build Windows installer
+        working-directory: desk
+        shell: bash
+        run: |
+          npm install
+          npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Uchumika-Windows
+          path: |
+            desk/dist/Uchumika-Setup.exe
+            desk/dist/Uchumika-Portable.exe
+      - name: Add Windows app to the download page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Uchumika build ${{ github.run_number }}
+          files: |
+            desk/dist/Uchumika-Setup.exe
+            desk/dist/Uchumika-Portable.exe
 
   web:
     name: Web version (iPhone and computers)

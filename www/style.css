@@ -135,3 +135,4 @@ tr.lowrow td{background:var(--warnbg)}
 label.inline{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
 label.inline select{width:auto}
 #dlg [hidden]{display:none!important}
+img.logo{background:#000;padding:0;object-fit:cover}
