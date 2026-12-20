@@ -98,7 +98,7 @@ if(configured){
 const COLS=['members','items','phases','spend','logs','transfers','cook','stock','moves','requests','reviews'];
 const GUARDED=['items','spend','logs','transfers','cook','stock','moves','requests','reviews'];
 const D={chats:{}};COLS.forEach(c=>D[c]={});
-let user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,failMsg='',unsubs=[],authView='signin';
+let pendingInvite=null,user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,failMsg='',unsubs=[],authView='signin';
 const VIEWS=['home','approvals','budget','giving','goals','meals','stock','achievements','reports','chat','family'];
 let tab=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'home';
 let month=today().slice(0,7);
@@ -259,7 +259,7 @@ async function onUser(u){
   const my=++gen;stopSubs();user=u;link=null;
   if(!u){render();return}render();
   let l=null;try{const s=await getDoc(doc(db,'users',u.uid));l=s.exists()?s.data():null}catch(e){failMsg=t('Could not reach your family data')+': '+e.message}
-  if(my!==gen)return;link=l;if(!link){ready=true;render();return}
+  if(my!==gen)return;link=l;if(!link){pendingInvite=null;try{const iv=await getDoc(doc(db,'invites',String(u.email||'').toLowerCase()));if(iv.exists())pendingInvite=iv.data()}catch(e){}ready=true;render();return}
   fid=link.fid;myMid=link.mid;
   const got=new Set(),need=COLS.length+1;
   const tm=setTimeout(()=>{if(!ready){failMsg=t('Still connecting… check your internet connection.');render()}},12000);
@@ -362,7 +362,8 @@ function vAuth(){
   <div class="alt"><button class="link" data-act="authview" data-v="reset">${t('Forgot password?')}</button><button class="link" data-act="authview" data-v="create">${t('New household head? Create a family')}</button></div>
   <div class="alt"><button class="link" data-act="lang" data-v="${lang==='sw'?'en':'sw'}">${lang==='sw'?'English':'Kiswahili'}</button></div></div>`;
 }
-function vNoFamily(){return`<div class="card auth"><h2>${t('No family linked')}</h2><p>${t('You are signed in as')} <b>${esc(user.email)}</b>. ${t('This account is not part of a family. If you were invited, sign in with the same email the head used.')}</p><div class="row"><button data-act="authview2" data-v="create">${t('Create a family')}</button><button data-act="signout">${t('Sign out')}</button></div></div>`}
+function vNoFamily(){if(pendingInvite)return`<div class="card auth"><h2>${t('You are invited')}</h2><p>${t('You have been invited to join the family')} <b>${esc(pendingInvite.family||'')}</b>.</p><div class="row"><button class="pri" data-act="joinfam">${t('Join this family')}</button><button data-act="signout">${t('Sign out')}</button></div></div>`;
+  return`<div class="card auth"><h2>${t('No family linked')}</h2><p>${t('You are signed in as')} <b>${esc(user.email)}</b>. ${t('This account is not part of a family. If you were invited, sign in with the same email the head used.')}</p><div class="row"><button data-act="authview2" data-v="create">${t('Create a family')}</button><button data-act="signout">${t('Sign out')}</button></div></div>`}
 const authErr=e=>({'auth/invalid-credential':t('Wrong email or password.'),'auth/wrong-password':t('Wrong email or password.'),'auth/user-not-found':t('No account with that email.'),'auth/email-already-in-use':t('An account with this email already exists. Sign in instead.'),'auth/weak-password':t('Choose a stronger password (at least 8 characters).'),'auth/too-many-requests':t('Too many attempts. Wait a few minutes and try again.'),'auth/network-request-failed':t('No internet connection.'),'permission-denied':t('You do not have permission to do this.')})[e?.code]||e?.message||String(e);
 async function createFamily(f){
   const email=f.get('email').trim().toLowerCase();let u=auth.currentUser;
@@ -377,11 +378,31 @@ async function invite(m){
   if(!m.email)throw new Error(t('Add an email address first.'));let newUid=m.uid;
   if(!newUid){const tmp=initializeApp(firebaseConfig,'invite-'+uid());
     try{const a2=getAuth(tmp);const rnd=crypto.getRandomValues(new Uint32Array(4)).join('-')+'Aa1!';const cred=await createUserWithEmailAndPassword(a2,m.email,rnd);newUid=cred.user.uid;await signOut(a2)}
-    catch(e){if(e.code==='auth/email-already-in-use')throw new Error(t('This email already has an Uchumika account that is not linked to your family. Ask the person to use another email.'));throw e}
+    catch(e){if(e.code!=='auth/email-already-in-use')throw e}
     finally{deleteApp(tmp).catch(()=>{})}
-    await setDoc(doc(db,'users',newUid),{fid,mid:m.id})}
+    if(newUid)await setDoc(doc(db,'users',newUid),{fid,mid:m.id})}
+  if(!newUid){ // the email already has an Uchumika sign-in (for example from a deleted family): leave an invitation they accept after signing in
+    await setDoc(doc(db,'invites',m.email.toLowerCase()),{fid,mid:m.id,family:fam.name||'',by:actId,ts:Date.now()});
+    await updateDoc(fref('members',m.id),{invitedAt:Date.now(),pendingJoin:true});await sendPasswordResetEmail(auth,m.email).catch(()=>{});
+    toast(t('This person already has an Uchumika sign-in. They will see your invitation when they sign in.'));return 'existing'}
   await updateDoc(fref('members',m.id),{uid:newUid,invitedAt:Date.now()});await sendPasswordResetEmail(auth,m.email);
 }
+
+async function joinFamily(){const iv=pendingInvite;if(!iv)return;
+  await setDoc(doc(db,'users',user.uid),{fid:iv.fid,mid:iv.mid});
+  await updateDoc(doc(db,'families',iv.fid,'members',iv.mid),{uid:user.uid,joinedAt:Date.now(),pendingJoin:false});
+  await deleteDoc(doc(db,'invites',String(user.email).toLowerCase())).catch(()=>{});pendingInvite=null;await onUser(user)}
+async function deleteFamily(){
+  if(!headUser())throw new Error(t('Only the household head can delete the family.'));
+  const ms=Object.values(D.members);let b=writeBatch(db),n=0;const flush=async()=>{if(n){await b.commit();b=writeBatch(db);n=0}};
+  const add=async r=>{b.delete(r);if(++n>=400)await flush()};
+  for(const c of COLS.filter(c=>c!=='members'))for(const id of Object.keys(D[c]))await add(fref(c,id));
+  for(const id of Object.keys(D.chats))if(D.chats[id].by===myMid||D.chats[id].room==='family')await add(fref('chats',id));
+  for(const m of ms){if(m.email)await add(doc(db,'invites',m.email.toLowerCase()));if(m.uid&&m.uid!==user.uid)await add(doc(db,'users',m.uid))}
+  await flush();
+  for(const m of ms)await add(fref('members',m.id));await flush();
+  await deleteDoc(doc(db,'users',user.uid));await deleteDoc(doc(db,'families',fid));
+  lsSet('uch-as',null);closeForm();toast(t('The family has been deleted.'));await onUser(user)}
 
 /* ================= HOME ================= */
 function vHome(){
@@ -653,7 +674,7 @@ function vChat(){
 /* ================= FAMILY (admins) ================= */
 function vFamily(){
   const ms=members();
-  const status=m=>m.head?t('Head'):m.inactive?t('Inactive (no own device)'):!m.email?t('No email yet'):m.invitedAt?t('Invited')+' '+fmtD(ymd(new Date(m.invitedAt))):t('Not invited yet');
+  const status=m=>m.head?t('Head'):m.inactive?t('Inactive (no own device)'):!m.email?t('No email yet'):m.pendingJoin?t('Invited — waiting to join'):m.invitedAt?t('Invited')+' '+fmtD(ymd(new Date(m.invitedAt))):t('Not invited yet');
   return`<div class="sec row sp"><h2>${t('Family members')}</h2><button class="pri" data-act="form" data-f="member">${t('Add member')}</button></div>
   <div class="sec"><table class="stack"><thead><tr><th>${t('Name')}</th><th>${t('Position')}</th><th>${t('Email (username)')}</th><th>${t('Status')}</th><th>${t('Can open')}</th><th></th></tr></thead><tbody>${ms.map(m=>`<tr><td>${esc(m.name)}${m.head?` <span class="chip">${t('Head')}</span>`:m.id===fam.deputyMid?` <span class="chip">${t('Assistant head')}</span>`:''}</td><td>${esc(posTxt(m))}</td><td>${esc(m.email||'—')}</td><td>${esc(status(m))}</td><td>${m.head||m.id===fam.deputyMid?t('Everything'):m.inactive?t('Recorded by the heads'):SECS.filter(([k])=>m.access?.[k]).map(x=>t(x[1])).join(', ')||t('Home only')}</td><td><div class="row"><button class="sm" data-act="form" data-f="member" data-id="${m.id}">${t('Edit')}</button>${m.head?'':`${m.email&&!m.inactive?`<button class="sm" data-act="invite" data-id="${m.id}">${m.invitedAt?t('Resend invitation'):t('Send invitation')}</button>`:''}<button class="sm" data-act="viewas" data-id="${m.id}">${t('Act as')}</button>${headUser()||m.id!==fam.deputyMid?`<button class="sm" data-act="delmember" data-id="${m.id}">${t('Remove')}</button>`:''}`}</div></td></tr>`).join('')}</tbody></table></div>
   <div class="sec grid">
@@ -821,7 +842,7 @@ const FORMS={
    if(!old.head&&!inactive){o.access={};f.getAll('access').forEach(k=>o.access[k]=true)}if(inactive)o.access={};
    if(o.email&&members().some(m=>m.id!==o.id&&m.email===o.email))throw new Error(t('Another member already uses this email.'));
    await setDoc(fref('members',o.id),clean(o));D.members[o.id]=o;await recomputeAll();
-   if(f.get('send')&&o.email&&!old.uid&&!inactive){await invite(o);toast(t('Invitation sent to')+' '+o.email)}}},
+   if(f.get('send')&&o.email&&!old.uid&&!inactive){if(await invite(o)!=='existing')toast(t('Invitation sent to')+' '+o.email)}}},
  review:{t:()=>t('Record a family review'),h:()=>`<label>${t('Date')}<input type="date" name="date" required value="${today()}"></label>
   <label>${t('What did we discuss? Deviations and their reasons')}<textarea name="notes" maxlength="2000"></textarea></label><label>${t('Agreed actions')}<textarea name="actions" maxlength="1000"></textarea></label>
   <p class="mut">${t('Set each goal’s achievement percentage with “Review score” on the Goals page.')}</p>`,
@@ -848,6 +869,7 @@ const FORMS={
   <label>${t('Currency')}<select name="currency">${CURS.map(c=>opt(c,c,c===cur())).join('')}</select></label>
   <label>${t('Extra stock categories (separate with commas)')}<input name="stockCats" value="${esc((fam.stockCats||[]).join(', '))}" placeholder="${t('e.g. Farm inputs, Pet food')}"></label>
   ${headUser()&&actId===myMid?`<h3>${t('Assistant household head')}</h3><label>${t('Acts on your behalf in everything. Only you can change this.')}<select name="deputy">${opt('',t('None'))}${activeMembers().filter(m=>!m.head&&m.uid).map(m=>opt(m.id,m.name+' · '+posTxt(m),m.id===fam.deputyMid)).join('')}</select></label>`:''}`:''}
+  ${headUser()&&actId===myMid?`<h3>${t('Delete family')}</h3><p class="mut">${t('Deletes this family: all members and their emails, plans, records, stock and the family chat. Everyone becomes free to join or create another family. This cannot be undone.')}</p><button type="button" class="sm danger" data-act="delfamily">${t('Delete family')}</button>`:''}
   <h3>${t('Account')}</h3><p class="mut">${esc(user?.email||'')}</p><div class="row"><button type="button" class="sm" data-act="pwreset">${t('Change password')}</button><button type="button" class="sm" data-act="signout">${t('Sign out')}</button></div>`},
   save:async f=>{lang=f.get('lang');lsSet('uch-lang',lang);lsSet('uch-theme',f.get('theme')||'teal');lsSet('uch-mode',f.get('mode'));applyLook();
    if(isAdmin()&&fam){const upd={name:(f.get('family')||fam.name).trim(),currency:f.get('currency'),review:{freq:f.get('freq'),dow:f.get('dow'),dom:+f.get('dom')||28,qmonth:+f.get('qmonth')||1,time:f.get('time')||'19:00'},stockCats:String(f.get('stockCats')||'').split(',').map(x=>x.trim()).filter(Boolean)};
@@ -855,6 +877,8 @@ const FORMS={
     const depChanged=headUser()&&upd.deputyMid!==undefined&&upd.deputyMid!==fam.deputyMid;
     await updateDoc(doc(db,'families',fid),upd);Object.assign(fam,upd);if(depChanged)await recomputeAll();lsSet('uch-revkey',null);scheduleReviews()}
    render()}},
+ delfam:{t:()=>t('Delete family'),h:()=>`<p>${t('This permanently deletes the family')} <b>${esc(fam.name)}</b>: ${t('all members and their emails, budgets, goals, records, stock, reviews and the family chat. Each member’s sign-in stays, so they can join or create another family.')}</p><label>${t('Type the family name to confirm')}<input name="confirm" required autocomplete="off"></label>`,
+  check:f=>String(f.get('confirm')).trim().toLowerCase()!==String(fam.name||'').trim().toLowerCase()?t('The name does not match.'):undefined,save:async()=>deleteFamily(),ok:()=>t('Delete family')},
  confirm:{t:a=>a.t,h:a=>`<p>${esc(a.msg)}</p>`,save:async(f,a)=>a.run(),ok:a=>a.ok||t('Confirm')}
 };
 const indRow=(x,k)=>`<div class="indrow"><input type="hidden" name="ind_id" value="${esc(x.id||'')}"><input name="ind_name" maxlength="80" placeholder="${t('Indicator, e.g. Money saved')}" value="${esc(x.name)}"><select name="ind_type">${opt('number',t('Number'),x.type==='number'||!x.type)}${opt('text',t('Statement'),x.type==='text')}${opt('tick',t('Tick'),x.type==='tick')}</select><input name="ind_target" type="number" step="any" placeholder="${t('Target')}" value="${esc(x.target)}"><input name="ind_unit" maxlength="20" placeholder="${t('Unit')}" value="${esc(x.unit)}"></div>`;
@@ -910,6 +934,8 @@ document.addEventListener('click',async e=>{
   case'settings':openForm('settings');break;
   case'alerts':openForm('alerts');break;
   case'notify':await enableNotifications();if(curForm)closeForm();render();break;
+  case'delfamily':closeForm();openForm('delfam');break;
+  case'joinfam':b.disabled=true;await joinFamily();break;
   case'pwreset':await sendPasswordResetEmail(auth,user.email);closeForm();toast(t('Check your email for a password change link.'));break;
   case'form':openForm(b.dataset.f,b.dataset.f==='cook'?(b.dataset.d||null):id||null,{g:b.dataset.g,parent:b.dataset.parent,goal:b.dataset.goal,cat:b.dataset.cat});break;
   case'edit':openForm(D.items[id].kind,id);break;
@@ -922,10 +948,10 @@ document.addEventListener('click',async e=>{
   case'reqdecline':await put('requests',id,{...D.requests[id],status:'declined'});break;
   case'traccept':await put('transfers',id,{...D.transfers[id],status:'accepted'});toast(t('You are now covering this task.'));break;
   case'trdecline':await put('transfers',id,{...D.transfers[id],status:'declined'});break;
-  case'invite':b.disabled=true;await invite(D.members[id]);toast(t('Invitation sent to')+' '+D.members[id].email);break;
+  case'invite':{b.disabled=true;const r=await invite(D.members[id]);if(r!=='existing')toast(t('Invitation sent to')+' '+D.members[id].email);break}
   case'delitem':confirmDo(t('Delete this item?'),t('It will be removed for everyone.'),()=>del('items',id),t('Delete'));break;
   case'delrec':confirmDo(t('Delete this entry?'),t('This cannot be undone.'),()=>del(b.dataset.c,id),t('Delete'));break;
-  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{const m=D.members[id];if(m?.uid)await deleteDoc(doc(db,'users',m.uid));if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
+  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{const m=D.members[id];if(m?.uid)await deleteDoc(doc(db,'users',m.uid));if(m?.email)await deleteDoc(doc(db,'invites',m.email.toLowerCase())).catch(()=>{});if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
   case'execute':confirmDo(t('Start execution for')+' '+monLabel(month)+'?',t('Members can now record against the plan. Pending items stay pending until you approve them one by one.'),()=>setDoc(fref('phases',month),{state:'execution',at:Date.now()}),t('Start'));break;
   case'reopen':confirmDo(t('Back to planning for')+' '+monLabel(month)+'?',t('Approved items stay approved.'),()=>setDoc(fref('phases',month),{state:'planning',at:Date.now()}),t('Confirm'));break;
   case'viewas':lsSet('uch-as',id);location.hash='home';render();break;

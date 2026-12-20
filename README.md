@@ -83,6 +83,8 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 - **Home stock** with separate categories (food, medicine, clothing, school items, cleaning, toiletries, fuel, kitchen, your own categories), units for weight, volume and count, low-stock alerts to chosen members, medicine owner / in-use vs emergency / expiry warnings, requests for missing items, a shopping list, and automatic deduction when the cook records what was used.
 - **Chat**: a family chat and private one-to-one chats (text and emoji only). Private chats are readable only by the two people in them.
 - **"Other"** in any list asks you to describe it.
+- **Stock sources**: already at home, gift, bought, paid by someone outside the family, and (for medicines) insurance with an optional co-payment.
+- **Delete family** (household head, in ⚙️ Settings): removes the family, its member list and emails, plans, records, stock and family chat. Every member's sign-in stays and becomes free to join or create another family. A new head who adds an email that already has an Uchumika sign-in sends an invitation the person accepts after signing in.
 
 ## How the app works
 

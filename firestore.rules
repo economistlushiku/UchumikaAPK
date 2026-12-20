@@ -15,9 +15,20 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin(od().fid));
-      allow create: if isAdmin(nd().fid);
+      allow create: if isAdmin(nd().fid)
+        || (signedIn() && request.auth.uid == uid
+            && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.fid == nd().fid
+            && get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.mid == nd().mid);
       allow update: if isAdmin(od().fid) && isAdmin(nd().fid);
       allow delete: if isAdmin(od().fid);
+    }
+
+    // Invitations for people who already have an Uchumika sign-in (for example after a family was deleted).
+    match /invites/{email} {
+      allow read: if signedIn() && (request.auth.token.email.lower() == email || isAdmin(od().fid));
+      allow create, update: if isAdmin(nd().fid);
+      allow delete: if signedIn() && (resource == null || request.auth.token.email.lower() == email || isAdmin(od().fid));
     }
 
     match /families/{fid} {
@@ -26,9 +37,13 @@ service cloud.firestore {
       allow update: if (isHead(fid) && nd().headUid == od().headUid)
         || (isAdmin(fid) && nd().headUid == od().headUid && nd().headMid == od().headMid
             && nd().get('deputyUid', '') == od().get('deputyUid', '') && nd().get('deputyMid', '') == od().get('deputyMid', ''));
-      allow delete: if false;
+      allow delete: if isHead(fid);
 
-      match /members/{m} { allow read: if isAdmin(fid) || linked(fid); allow write: if isAdmin(fid); }
+      match /members/{m} {
+        allow read: if isAdmin(fid) || linked(fid);
+        allow write: if isAdmin(fid);
+        allow update: if linked(fid) && mid() == m && nd().diff(od()).affectedKeys().hasOnly(['uid', 'joinedAt', 'pendingJoin']);
+      }
       match /phases/{p} { allow read: if isAdmin(fid) || linked(fid); allow write: if isAdmin(fid); }
 
       // Chats: family room for members with chat access; private rooms only for the two people in them (not even the heads).
@@ -36,7 +51,7 @@ service cloud.firestore {
         allow read: if linked(fid) && ((od().room == 'family' && (isAdmin(fid) || chatOK(fid))) || mid() in od().readers);
         allow create: if linked(fid) && nd().by == mid() && nd().text is string && nd().text.size() <= 1000
           && ((nd().room == 'family' && (isAdmin(fid) || chatOK(fid))) || (nd().room != 'family' && mid() in nd().readers && nd().readers.size() == 2));
-        allow delete: if linked(fid) && od().by == mid();
+        allow delete: if linked(fid) && (od().by == mid() || (od().room == 'family' && isAdmin(fid)));
         allow update: if false;
       }
 

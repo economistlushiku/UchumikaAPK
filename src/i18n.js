@@ -136,5 +136,18 @@ export const SW = {
 "e.g. NHIF, Jubilee":"mf. NHIF, Jubilee",
 "Co-payment paid by the family (if any)":"Malipo ya nyongeza yaliyolipwa na familia (kama yapo)",
 "Budget line for the co-payment":"Kipengele cha bajeti cha malipo ya nyongeza",
-"Write the name of the person who paid.":"Andika jina la mtu aliyelipa."
+"Write the name of the person who paid.":"Andika jina la mtu aliyelipa.",
+"You are invited":"Umealikwa",
+"You have been invited to join the family":"Umealikwa kujiunga na familia",
+"Join this family":"Jiunge na familia hii",
+"This person already has an Uchumika sign-in. They will see your invitation when they sign in.":"Mtu huyu tayari ana akaunti ya Uchumika. Ataona mwaliko wako akiingia.",
+"Only the household head can delete the family.":"Mkuu wa kaya pekee ndiye anaweza kufuta familia.",
+"The family has been deleted.":"Familia imefutwa.",
+"Delete family":"Futa familia",
+"Deletes this family: all members and their emails, plans, records, stock and the family chat. Everyone becomes free to join or create another family. This cannot be undone.":"Inafuta familia hii: wanafamilia wote na barua pepe zao, mipango, kumbukumbu, stoo na gumzo la familia. Kila mtu anakuwa huru kujiunga au kuunda familia nyingine. Hili haliwezi kurudishwa.",
+"This permanently deletes the family":"Hii inafuta kabisa familia",
+"all members and their emails, budgets, goals, records, stock, reviews and the family chat. Each member’s sign-in stays, so they can join or create another family.":"wanafamilia wote na barua pepe zao, bajeti, malengo, kumbukumbu, stoo, tathmini na gumzo la familia. Akaunti ya kuingia ya kila mmoja inabaki, ili waweze kujiunga au kuunda familia nyingine.",
+"Type the family name to confirm":"Andika jina la familia kuthibitisha",
+"The name does not match.":"Jina halilingani.",
+"Invited — waiting to join":"Amealikwa — anasubiriwa kujiunga"
 };

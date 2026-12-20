@@ -1,7 +1,7 @@
 {
   "name": "uchumika-desktop",
   "productName": "Uchumika",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Uchumika Family App for Windows",
   "author": "Eliya Lushiku",
   "main": "electron/main.js",
