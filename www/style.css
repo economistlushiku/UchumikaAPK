@@ -100,3 +100,38 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .auth .err{color:var(--warn);font-size:14px;min-height:1em}
 .auth .alt{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between}
 header{padding-top:env(safe-area-inset-top)}
+/* v2 */
+.who .icon{font-size:18px;position:relative;min-width:44px}
+.badge{position:absolute;top:-4px;right:-4px;background:var(--warn);color:#fff;border-radius:10px;font:600 11px/1 Inter;padding:3px 6px}
+.who .me{font-size:14px}
+@media(max-width:600px){.who .me{display:none}}
+a.alert{display:block;padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--ink);text-decoration:none;border-left:4px solid var(--warn)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chipbtn{min-height:38px;border-radius:20px;font-size:14px}
+.chipbtn[aria-pressed=true]{background:var(--teal);color:light-dark(#fff,#0d1416);border-color:transparent}
+.goal .kids{margin-top:10px;padding-left:14px;border-left:3px solid var(--soft);display:grid;gap:10px}
+.acts-list{display:grid;gap:8px;margin-top:6px}
+.act{background:var(--bg);border-radius:10px;padding:10px 12px;display:grid;gap:6px}
+.act .t{display:flex;justify-content:space-between;gap:10px}
+.indrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:6px;margin-bottom:6px}
+@media(max-width:600px){.indrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+#dlg h3{margin:16px 0 6px;font-size:16px}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}
+.swatches .sw{display:block;cursor:pointer}
+.swatches input{position:absolute;opacity:0}
+.swatches span{display:block;width:40px;height:40px;border-radius:50%;border:3px solid transparent}
+.swatches input:checked+span{border-color:var(--ink)}
+.swatches input:focus-visible+span{outline:2px solid var(--teal);outline-offset:2px}
+.chatbox{display:grid;gap:10px;padding:12px}
+.msgs{height:min(55vh,520px);overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px}
+.msg{max-width:80%;background:var(--bg);border-radius:12px;padding:8px 12px;align-self:flex-start;overflow-wrap:anywhere}
+.msg.mine{align-self:flex-end;background:var(--soft)}
+.msg .mhd{font-size:12px;color:var(--mut);margin-bottom:2px}
+.msg .link{min-height:0;padding:0 4px}
+.emojis{display:flex;gap:4px;flex-wrap:wrap}
+.em{min-height:36px;padding:0 6px;font-size:18px;background:none;border:0}
+tr.lowrow td{background:var(--warnbg)}
+.neg{color:var(--warn)}
+label.inline{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+label.inline select{width:auto}
+#dlg [hidden]{display:none!important}

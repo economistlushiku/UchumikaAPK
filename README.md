@@ -69,6 +69,21 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 16. Children without email: add them without an email. Use **Act as** to record their spending or ticks for them.
 17. Set the family review day under **Family › Change schedule & settings**.
 
+
+## What's new in version 2
+
+- **⚙️ Settings** (gear icon): language (English / Kiswahili), colour and light/dark look, phone reminders, account. Heads also set the family review routine (daily; weekly with day; monthly with date; quarterly with month, date and time), currency, extra stock categories, and — head only — an **assistant household head** who can do everything on the head's behalf.
+- **Family and personal** budgets and goals, and reports in two parts: *My report* and *Family report* (plus any single member, if allowed).
+- **Approvals** tab: every budget line, goal, activity, meal, over-budget purchase and stock request is approved or rejected one by one.
+- **Goal hierarchy**: yearly → quarterly → monthly → weekly → daily goals, each with a start, an end date and indicators (number, statement or tick). **Activities** under each goal have their own recording schedule (every day, a weekday, selected weekdays, a date, selected dates, or once) and are recorded by tick, number or statement. Heads give each goal a review score (%) at the family review.
+- **Responsibility**: heads can change who is responsible for an activity; members can ask someone to cover a task for a period, and the other person must accept.
+- **Inactive members** (e.g. young children without phones): assigned tasks; the heads record for them.
+- **Giving** tab: tithe, offerings, church contributions, weddings, send-offs, funerals, other social contributions and contingencies, budgeted per member.
+- **Over-budget control**: purchases above the remaining budget, or outside the plan, wait for approval before they count (and can push a line negative once approved). Meal-plan deviations only need a reason.
+- **Home stock** with separate categories (food, medicine, clothing, school items, cleaning, toiletries, fuel, kitchen, your own categories), units for weight, volume and count, low-stock alerts to chosen members, medicine owner / in-use vs emergency / expiry warnings, requests for missing items, a shopping list, and automatic deduction when the cook records what was used.
+- **Chat**: a family chat and private one-to-one chats (text and emoji only). Private chats are readable only by the two people in them.
+- **"Other"** in any list asks you to describe it.
+
 ## How the app works
 
 - **Planning phase:** members suggest budget lines, goals and meals for the month. The head approves or rejects each one and can limit any item with **Who can see**.
