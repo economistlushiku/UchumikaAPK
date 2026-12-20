@@ -1,0 +1,67 @@
+rules_version = '2';
+// Uchumika Family App — Firestore security rules.
+// Paste this whole file into Firebase console > Firestore Database > Rules, then press Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function link() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function linked(fid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && link().fid == fid;
+    }
+    function isHead(fid) {
+      return signedIn()
+        && get(/databases/$(database)/documents/families/$(fid)).data.headUid == request.auth.uid;
+    }
+    function mid() { return link().mid; }
+
+    // Which family and member each sign-in belongs to. Only the head links people.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isHead(resource.data.fid));
+      allow create: if isHead(request.resource.data.fid);
+      allow update: if isHead(resource.data.fid) && isHead(request.resource.data.fid);
+      allow delete: if isHead(resource.data.fid);
+    }
+
+    match /families/{fid} {
+      allow read: if isHead(fid) || linked(fid);
+      allow create: if signedIn() && request.resource.data.headUid == request.auth.uid;
+      allow update: if isHead(fid) && request.resource.data.headUid == resource.data.headUid;
+      allow delete: if false;
+
+      // Member list and plan phases: every member reads, only the head changes.
+      match /members/{m} {
+        allow read: if isHead(fid) || linked(fid);
+        allow write: if isHead(fid);
+      }
+      match /phases/{p} {
+        allow read: if isHead(fid) || linked(fid);
+        allow write: if isHead(fid);
+      }
+
+      // Budget lines, goals, meals, spending, ticks, cooking logs and reviews.
+      // A member can read a record only if the head's visibility settings put them on its readers list.
+      match /{col}/{id} {
+        allow read: if col in ['items', 'spend', 'ticks', 'cook', 'reviews']
+          && (isHead(fid) || (linked(fid) && mid() in resource.data.readers));
+        allow create: if isHead(fid)
+          || (linked(fid) && col in ['items', 'spend', 'ticks', 'cook']
+              && request.resource.data.by == mid()
+              && (col != 'items' || request.resource.data.status == 'pending'));
+        allow update: if isHead(fid)
+          || (linked(fid) && col == 'items'
+              && resource.data.by == mid()
+              && resource.data.status != 'approved'
+              && request.resource.data.status == resource.data.status
+              && request.resource.data.by == resource.data.by
+              && request.resource.data.aud == resource.data.aud);
+        allow delete: if isHead(fid)
+          || (linked(fid) && col in ['items', 'spend', 'ticks', 'cook']
+              && resource.data.by == mid()
+              && (col != 'items' || resource.data.status != 'approved'));
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "appId": "tz.uchumika.family",
+  "appName": "Uchumika",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0b5d63" }
+}

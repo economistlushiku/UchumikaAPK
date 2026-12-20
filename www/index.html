@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Uchumika Family App</title>
+<meta name="theme-color" content="#0b5d63">
+<meta name="description" content="Family budgeting, goals, meal planning and reviews for the whole household.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="hd">
+    <div class="brand"><div class="logo">U</div><div><h1>Uchumika</h1><small id="famName">Family App</small></div></div>
+    <div class="mon" id="monBox" hidden><button id="prevM" aria-label="Previous month">‹</button><b id="monLbl"></b><button id="nextM" aria-label="Next month">›</button></div>
+    <div class="who" id="whoBox"></div>
+  </div>
+  <nav id="tabs" aria-label="Sections"></nav>
+</header>
+<div id="asbar"></div>
+<main id="view"><p class="mut">Loading Uchumika…</p></main>
+<div id="ov" hidden><div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"></div></div>
+<div id="toast" hidden></div>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
