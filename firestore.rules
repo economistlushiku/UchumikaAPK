@@ -1,34 +1,39 @@
 rules_version = '2';
-// Uchumika Family App v2 — Firestore security rules.
+// Uchumika Family App v2.4 — Firestore security rules. One email can belong to several families.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function link() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    function linked(fid) { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && link().fid == fid; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function mem(fid) { return /databases/$(database)/documents/users/$(request.auth.uid)/fams/$(fid); }
+    function linked(fid) { return signedIn() && exists(mem(fid)); }
+    function mid(fid) { return get(mem(fid)).data.mid; }
     function fam(fid) { return get(/databases/$(database)/documents/families/$(fid)).data; }
     function isHead(fid) { return signedIn() && fam(fid).headUid == request.auth.uid; }
     function isAdmin(fid) { return signedIn() && (fam(fid).headUid == request.auth.uid || (fam(fid).get('deputyUid', '') != '' && fam(fid).get('deputyUid', '') == request.auth.uid)); }
-    function mid() { return link().mid; }
-    function chatOK(fid) { return get(/databases/$(database)/documents/families/$(fid)/members/$(mid())).data.get('access', {}).get('chat', false) == true; }
+    function chatOK(fid) { return get(/databases/$(database)/documents/families/$(fid)/members/$(mid(fid))).data.get('access', {}).get('chat', false) == true; }
+    function inv(fid) { return /databases/$(database)/documents/invites/$(fid + '_' + myEmail()); }
     function nd() { return request.resource.data; }
     function od() { return resource.data; }
 
+    // A person's own account record, their family memberships, and each family's private password check.
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin(od().fid));
-      allow create: if isAdmin(nd().fid)
-        || (signedIn() && request.auth.uid == uid
-            && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
-            && get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.fid == nd().fid
-            && get(/databases/$(database)/documents/invites/$(request.auth.token.email.lower())).data.mid == nd().mid);
-      allow update: if isAdmin(od().fid) && isAdmin(nd().fid);
-      allow delete: if isAdmin(od().fid);
+      allow read, write: if signedIn() && request.auth.uid == uid;
+      match /fams/{fid} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+        allow create: if signedIn() && nd().mid is string && (isAdmin(fid)
+          || (request.auth.uid == uid && ((exists(inv(fid)) && get(inv(fid)).data.mid == nd().mid)
+              || get(/databases/$(database)/documents/families/$(fid)/members/$(nd().mid)).data.get('uid', '') == uid)));
+        allow update: if signedIn() && request.auth.uid == uid && nd().mid == od().mid;
+        allow delete: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+      }
+      match /keys/{fid} { allow read, write: if signedIn() && request.auth.uid == uid; }
     }
 
-    // Invitations for people who already have an Uchumika sign-in (for example after a family was deleted).
-    match /invites/{email} {
-      allow read: if signedIn() && (request.auth.token.email.lower() == email || isAdmin(od().fid));
-      allow create, update: if isAdmin(nd().fid);
-      allow delete: if signedIn() && (resource == null || request.auth.token.email.lower() == email || isAdmin(od().fid));
+    // Invitations for people who already have an Uchumika sign-in. Id = familyId_email.
+    match /invites/{id} {
+      allow read: if signedIn() && (od().email == myEmail() || isAdmin(od().fid));
+      allow create, update: if isAdmin(nd().fid) && id == nd().fid + '_' + nd().email;
+      allow delete: if signedIn() && (resource == null || od().email == myEmail() || isAdmin(od().fid));
     }
 
     match /families/{fid} {
@@ -42,42 +47,42 @@ service cloud.firestore {
       match /members/{m} {
         allow read: if isAdmin(fid) || linked(fid);
         allow write: if isAdmin(fid);
-        allow update: if linked(fid) && mid() == m && nd().diff(od()).affectedKeys().hasOnly(['uid', 'joinedAt', 'pendingJoin']);
+        allow update: if linked(fid) && mid(fid) == m && nd().diff(od()).affectedKeys().hasOnly(['uid', 'joinedAt', 'pendingJoin']);
       }
       match /phases/{p} { allow read: if isAdmin(fid) || linked(fid); allow write: if isAdmin(fid); }
 
       // Chats: family room for members with chat access; private rooms only for the two people in them (not even the heads).
       match /chats/{id} {
-        allow read: if linked(fid) && ((od().room == 'family' && (isAdmin(fid) || chatOK(fid))) || mid() in od().readers);
-        allow create: if linked(fid) && nd().by == mid() && nd().text is string && nd().text.size() <= 1000
-          && ((nd().room == 'family' && (isAdmin(fid) || chatOK(fid))) || (nd().room != 'family' && mid() in nd().readers && nd().readers.size() == 2));
-        allow delete: if linked(fid) && (od().by == mid() || (od().room == 'family' && isAdmin(fid)));
+        allow read: if linked(fid) && ((od().room == 'family' && (isAdmin(fid) || chatOK(fid))) || mid(fid) in od().readers);
+        allow create: if linked(fid) && nd().by == mid(fid) && nd().text is string && nd().text.size() <= 1000
+          && ((nd().room == 'family' && (isAdmin(fid) || chatOK(fid))) || (nd().room != 'family' && mid(fid) in nd().readers && nd().readers.size() == 2));
+        allow delete: if linked(fid) && (od().by == mid(fid) || (od().room == 'family' && isAdmin(fid)));
         allow update: if false;
       }
 
       // Plans, records and stock. A member reads a record only if the heads' visibility settings put them on its readers list.
       match /{col}/{id} {
         allow read: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
-          && (isAdmin(fid) || (linked(fid) && mid() in od().readers));
+          && (isAdmin(fid) || (linked(fid) && mid(fid) in od().readers));
         allow create: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
           && (isAdmin(fid) || (linked(fid) && (
-               (col == 'items' && nd().by == mid() && (nd().status == 'pending'
-                  || (nd().status == 'approved' && nd().scope == 'personal' && nd().owner == mid() && nd().kind in ['goal', 'activity'])))
-            || (col == 'spend' && nd().by == mid() && nd()['for'] == mid() && nd().status in ['ok', 'pending'])
-            || (col == 'logs' && nd().by == mid() && nd()['for'] == mid())
-            || (col == 'transfers' && nd().from == mid() && nd().status == 'pending')
-            || (col == 'requests' && nd().by == mid() && nd().status == 'open')
-            || (col in ['cook', 'moves'] && nd().by == mid())
-            || (col == 'stock' && nd().by == mid()))));
+               (col == 'items' && nd().by == mid(fid) && (nd().status == 'pending'
+                  || (nd().status == 'approved' && nd().scope == 'personal' && nd().owner == mid(fid) && nd().kind in ['goal', 'activity'])))
+            || (col == 'spend' && nd().by == mid(fid) && nd()['for'] == mid(fid) && nd().status in ['ok', 'pending'])
+            || (col == 'logs' && nd().by == mid(fid) && nd()['for'] == mid(fid))
+            || (col == 'transfers' && nd().from == mid(fid) && nd().status == 'pending')
+            || (col == 'requests' && nd().by == mid(fid) && nd().status == 'open')
+            || (col in ['cook', 'moves'] && nd().by == mid(fid))
+            || (col == 'stock' && nd().by == mid(fid)))));
         allow update: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
           && (isAdmin(fid) || (linked(fid) && (
-               (col == 'items' && (od().by == mid() || (od().scope == 'personal' && od().owner == mid()))
+               (col == 'items' && (od().by == mid(fid) || (od().scope == 'personal' && od().owner == mid(fid)))
                   && (od().status != 'approved' || od().scope == 'personal')
                   && (nd().status == od().status || nd().status == 'pending') && nd().by == od().by)
-            || (col == 'transfers' && od().to == mid() && od().status == 'pending' && nd().status in ['accepted', 'declined'])
-            || (col == 'stock' && mid() in od().readers))));
+            || (col == 'transfers' && od().to == mid(fid) && od().status == 'pending' && nd().status in ['accepted', 'declined'])
+            || (col == 'stock' && mid(fid) in od().readers))));
         allow delete: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
-          && (isAdmin(fid) || (linked(fid) && od().by == mid() && col in ['items', 'spend', 'logs', 'requests', 'transfers']
+          && (isAdmin(fid) || (linked(fid) && od().by == mid(fid) && col in ['items', 'spend', 'logs', 'requests', 'transfers']
               && (col != 'items' || od().status != 'approved' || od().scope == 'personal')
               && (col != 'spend' || od().status != 'ok')));
       }

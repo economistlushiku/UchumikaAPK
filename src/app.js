@@ -2,9 +2,9 @@
 // Firebase Authentication + Cloud Firestore, bundled for Android (Capacitor) and the web.
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendPasswordResetEmail, signOut, browserLocalPersistence, setPersistence } from 'firebase/auth';
+  sendPasswordResetEmail, signOut, browserLocalPersistence, setPersistence, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where,
-  onSnapshot, setDoc, updateDoc, deleteDoc, getDoc, writeBatch } from 'firebase/firestore';
+  onSnapshot, setDoc as hset, updateDoc as hupd, deleteDoc as hdel, getDoc, getDocs, getDocFromCache, getDocsFromCache, writeBatch } from 'firebase/firestore';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { firebaseConfig } from './firebase-config.js';
 import { SW } from './i18n.js';
@@ -94,11 +94,47 @@ if(configured){
   try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){db=initializeFirestore(app,{})}
 }
 
+/* ================= offline-safe saving =================
+   Every change is written to the device's own database first (it survives closing the app and switching the phone off)
+   and Firestore uploads it automatically when the internet is back. Forms never wait for the server. */
+let inflight=0;
+const online=()=>navigator.onLine!==false;
+function soft(p){inflight++;netBar();let late=false;
+  const r=p.then(()=>{},e=>{if(late)toast(authErr(e));else throw e}).finally(()=>{inflight--;netBar()});
+  return Promise.race([r,new Promise(res=>setTimeout(()=>{late=true;res()},online()?2500:0))])}
+const setDoc=(...a)=>soft(hset(...a)),updateDoc=(...a)=>soft(hupd(...a)),deleteDoc=(...a)=>soft(hdel(...a));
+const needNet=()=>{if(!online())throw new Error(t('This needs an internet connection. Connect and try again.'))};
+async function gd(r){if(!online())try{return await getDocFromCache(r)}catch(e){}try{return await getDoc(r)}catch(e){return await getDocFromCache(r)}}
+async function gds(q){if(!online())try{return await getDocsFromCache(q)}catch(e){}try{return await getDocs(q)}catch(e){return await getDocsFromCache(q)}}
+const pend={};let cacheOnly=false;
+function netBar(){const el=document.getElementById('netbar');if(!el)return;const n=Object.values(pend).reduce((a,b)=>a+b,0)+inflight;
+  const off=!online();
+  el.innerHTML=off?`<div class="netbar off">📴 ${t('Offline. Your entries are saved on this device and will sync when the internet is back.')}${n?' '+n+' '+t('waiting to sync.'):''}</div>`:n?`<div class="netbar">🔄 ${t('Syncing')} ${n} ${n===1?t('change…'):t('changes…')}</div>`:''}
+addEventListener('online',()=>{netBar();sched()});addEventListener('offline',()=>{netBar();sched()});
+
+/* ================= several families per email =================
+   users/{uid}/fams/{fid} = one membership; users/{uid}/keys/{fid} = that family's own password (hashed, private).
+   A family password is asked when the person belongs to more than one family and has not opened that family on this
+   device in the last 24 hours. */
+let fams=[],invs=[],keys={},lockFid=null,lockMode='',famPicker=false,justSigned=false;
+const DAY=864e5;
+const openKey=f=>'uch-open-'+user?.uid+'-'+f,keyKey=f=>'uch-key-'+user?.uid+'-'+f;
+const markOpen=f=>lsSet(openKey(f),String(Date.now()));
+const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))),ub64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));
+async function pwHash(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt:ub64(salt),iterations:120000,hash:'SHA-256'},k,256))}
+async function makeKey(pw){const salt=b64(crypto.getRandomValues(new Uint8Array(16)));return{s:salt,h:await pwHash(pw,salt),ts:Date.now()}}
+const checkKey=async(k,pw)=>!!k&&(await pwHash(pw,k.s))===k.h;
+function lockState(f){if(fams.length<2)return'';if(!keys[f])return'set';return Date.now()-Number(lsGet(openKey(f))||0)>DAY?'enter':''}
+async function saveKey(f,pw){
+  if(String(pw).length<6)throw new Error(t('Use at least 6 characters.'));
+  for(const o of fams)if(o.fid!==f&&keys[o.fid]&&await checkKey(keys[o.fid],pw))throw new Error(t('Use a different password from your other families.'));
+  const k=await makeKey(pw);keys[f]=k;lsSet(keyKey(f),JSON.stringify(k));setDoc(doc(db,'users',user.uid,'keys',f),k).catch(()=>{})}
+
 /* ================= state ================= */
 const COLS=['members','items','phases','spend','logs','transfers','cook','stock','moves','requests','reviews'];
 const GUARDED=['items','spend','logs','transfers','cook','stock','moves','requests','reviews'];
 const D={chats:{}};COLS.forEach(c=>D[c]={});
-let pendingInvite=null,user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,failMsg='',unsubs=[],authView='signin';
+let user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,failMsg='',unsubs=[],authView='signin';
 const VIEWS=['home','approvals','budget','giving','goals','meals','stock','achievements','reports','chat','family'];
 let tab=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'home';
 let month=today().slice(0,7);
@@ -154,8 +190,8 @@ const put=(col,id,o)=>{o=clean(o);if(GUARDED.includes(col))o.readers=readersFor(
 const del=(col,id)=>deleteDoc(fref(col,id));
 async function recomputeAll(){
   if(!adminUser())return;let b=writeBatch(db),n=0;
-  for(const c of GUARDED)for(const o of Object.values(D[c])){const r=readersFor(c,o);if(JSON.stringify(r)!==JSON.stringify(o.readers||[])){b.update(fref(c,o.id),{readers:r});if(++n%450===0){await b.commit();b=writeBatch(db)}}}
-  if(n%450)await b.commit()}
+  for(const c of GUARDED)for(const o of Object.values(D[c])){const r=readersFor(c,o);if(JSON.stringify(r)!==JSON.stringify(o.readers||[])){b.update(fref(c,o.id),{readers:r});if(++n%450===0){await soft(b.commit());b=writeBatch(db)}}}
+  if(n%450)await soft(b.commit())}
 
 /* ================= goals & activities logic ================= */
 function effResp(a,d){let r=[...(a.resp||[])];
@@ -253,24 +289,44 @@ function unreadCount(){if(!acc('chat')||actId!==myMid)return 0;let n=0;const roo
   rooms.forEach(r=>{const seen=+(lsGet('uch-read-'+r)||0);n+=roomMsgs(r).filter(m=>m.by!==myMid&&(m.ts||0)>seen).length});return n}
 
 /* ================= auth & loading ================= */
-function stopSubs(){unsubs.forEach(u=>{try{u()}catch(e){}});unsubs=[];COLS.forEach(c=>D[c]={});D.chats={};fam=null;fid=null;myMid=null;ready=false}
+function stopSubs(){unsubs.forEach(u=>{try{u()}catch(e){}});unsubs=[];for(const k in pend)delete pend[k];COLS.forEach(c=>D[c]={});D.chats={};fam=null;fid=null;myMid=null;ready=false}
 let gen=0;
-async function onUser(u){
-  const my=++gen;stopSubs();user=u;link=null;
-  if(!u){render();return}render();
-  let l=null;try{const s=await getDoc(doc(db,'users',u.uid));l=s.exists()?s.data():null}catch(e){failMsg=t('Could not reach your family data')+': '+e.message}
-  if(my!==gen)return;link=l;if(!link){pendingInvite=null;try{const iv=await getDoc(doc(db,'invites',String(u.email||'').toLowerCase()));if(iv.exists())pendingInvite=iv.data()}catch(e){}ready=true;render();return}
-  fid=link.fid;myMid=link.mid;
+async function onUser(u,opt={}){
+  const my=++gen;stopSubs();user=u;link=null;lockFid=null;famPicker=false;
+  const fresh=justSigned;justSigned=false;
+  if(!u){fams=[];invs=[];keys={};render();return}render();
+  let want=opt.fid||lsGet('uch-cur-'+u.uid)||'';
+  try{
+    const root=await gd(doc(db,'users',u.uid)).catch(()=>null);const rd=root?.exists()?root.data():{};
+    const fs=(await gds(collection(db,'users',u.uid,'fams'))).docs.map(d=>({...d.data(),fid:d.id}));
+    if(rd.fid&&!fs.some(x=>x.fid===rd.fid)){ // first-version link: move it to the new membership list
+      try{const f=await gd(doc(db,'families',rd.fid));if(f.exists()){await hset(doc(db,'users',u.uid,'fams',rd.fid),{mid:rd.mid,name:f.data().name||'',ts:Date.now()});fs.push({fid:rd.fid,mid:rd.mid,name:f.data().name||''})}}catch(e){}}
+    fams=fs.sort((x,y)=>String(x.name).localeCompare(String(y.name)));if(!want)want=rd.cur||'';
+    keys={};for(const f of fams){try{const k=lsGet(keyKey(f.fid));if(k)keys[f.fid]=JSON.parse(k)}catch(e){}}
+    try{(await gds(collection(db,'users',u.uid,'keys'))).docs.forEach(d=>{keys[d.id]=d.data();lsSet(keyKey(d.id),JSON.stringify(d.data()))})}catch(e){}
+    invs=[];try{const q=await gds(query(collection(db,'invites'),where('email','==',String(u.email||'').toLowerCase())));invs=q.docs.map(d=>({...d.data(),id:d.id})).filter(i=>!fams.some(f=>f.fid===i.fid))}catch(e){}
+  }catch(e){failMsg=t('Could not reach your family data')+': '+e.message}
+  if(my!==gen)return;
+  if(!fams.length){ready=true;render();return}
+  const target=fams.find(f=>f.fid===want)||(fams.length===1?fams[0]:null);
+  if(!target){famPicker=true;ready=true;render();return}
+  if(fresh)markOpen(target.fid);
+  const ls=lockState(target.fid);if(ls){lockFid=target.fid;lockMode=ls;ready=true;render();return}
+  await openFamily(target,my);
+}
+async function openFamily(target,my){const u=user;
+  link=target;fid=target.fid;myMid=target.mid;markOpen(fid);lsSet('uch-cur-'+u.uid,fid);
+  setDoc(doc(db,'users',u.uid),{cur:fid,email:String(u.email||'').toLowerCase()},{merge:true}).catch(()=>{});
   const got=new Set(),need=COLS.length+1;
   const tm=setTimeout(()=>{if(!ready){failMsg=t('Still connecting… check your internet connection.');render()}},12000);
   const mark=k=>{got.add(k);if(!ready&&got.size>=need){ready=true;failMsg='';clearTimeout(tm)}if(ready)sched()};
   let famDone;const famFirst=new Promise(r=>famDone=r);
-  unsubs.push(onSnapshot(doc(db,'families',fid),s=>{fam=s.exists()?{...s.data(),id:s.id}:null;if(!fam){failMsg=t('Your family could not be found.');ready=true;render()}mark('fam');famDone();scheduleReviews()},e=>{failMsg=t('Access to this family was refused. Ask the household head to check your membership.');ready=true;render();famDone()}));
+  unsubs.push(onSnapshot(doc(db,'families',fid),s=>{fam=s.exists()?{...s.data(),id:s.id}:null;if(fam&&fam.name!==target.name){target.name=fam.name;updateDoc(doc(db,'users',u.uid,'fams',fid),{name:fam.name}).catch(()=>{})}if(!fam){failMsg=t('Your family could not be found.');ready=true;render()}mark('fam');famDone();scheduleReviews()},e=>{failMsg=t('Access to this family was refused. Ask the household head to check your membership.');ready=true;render();famDone()}));
   await famFirst;if(my!==gen||!fam)return;
   const adm=fam.headUid===u.uid||fam.deputyUid===u.uid;
   for(const c of COLS){const base=collection(db,'families',fid,c);
     const q=(!adm&&GUARDED.includes(c))?query(base,where('readers','array-contains',myMid)):base;
-    unsubs.push(onSnapshot(q,s=>{const o={};s.docs.forEach(d=>o[d.id]=compat(c,{...d.data(),id:d.id}));D[c]=o;mark(c)},e=>{console.warn(c,e.message);mark(c)}))}
+    unsubs.push(onSnapshot(q,{includeMetadataChanges:true},s=>{const o={};let np=0;s.docs.forEach(d=>{o[d.id]=compat(c,{...d.data(),id:d.id});if(d.metadata.hasPendingWrites)np++});pend[c]=np;D[c]=o;netBar();mark(c)},e=>{console.warn(c,e.message);mark(c)}))}
   const chatBase=collection(db,'families',fid,'chats');const part={fam:{},priv:{}};const merge=()=>{D.chats={...part.fam,...part.priv};if(ready)sched()};
   unsubs.push(onSnapshot(query(chatBase,where('room','==','family')),s=>{part.fam={};s.docs.forEach(d=>part.fam[d.id]={...d.data(),id:d.id});merge()},()=>{}));
   unsubs.push(onSnapshot(query(chatBase,where('readers','array-contains',myMid)),s=>{part.priv={};s.docs.forEach(d=>part.priv[d.id]={...d.data(),id:d.id});merge()},()=>{}));
@@ -290,6 +346,9 @@ function render(){
   if(!configured){hdr(false);v.innerHTML=`<div class="card auth"><h2>${t('Almost ready')}</h2><p>${t('This copy of Uchumika is not connected to Firebase yet.')}</p></div>`;return}
   if(!user){hdr(false);v.innerHTML=vAuth();return}
   if(!ready){hdr(false);v.innerHTML='<p class="mut">'+esc(failMsg||t('Loading your family…'))+'</p>';return}
+  netBar();
+  if(lockFid){hdr(false);v.innerHTML=vLock();return}
+  if(famPicker){hdr(false);v.innerHTML=vPick();return}
   if(!link){hdr(false);v.innerHTML=vNoFamily();return}
   if(!fam){hdr(false);v.innerHTML='<p class="mut">'+esc(failMsg||t('Loading…'))+'</p>';return}
   resolveAct();
@@ -308,7 +367,7 @@ document.addEventListener('focusout',()=>setTimeout(()=>{if(held)sched()},0));
 function hdr(full){
   $('#monBox').hidden=!full;$('#monLbl').textContent=monLabel(month);if(!full)$('#tabs').innerHTML='';
   const a=full?A():null,n=full?alerts().length:0;
-  $('#whoBox').innerHTML=(a?`<span class="me">${esc(a.name)} · <span style="opacity:.8">${esc(posTxt(a))}${a.id===fam.headMid?' · '+t('Head'):a.id===fam.deputyMid?' · '+t('Assistant head'):''}</span></span><button class="sm icon" data-act="alerts" aria-label="${t('Alerts')}">🔔${n?`<b class="badge">${n}</b>`:''}</button>`:'')+(user?`<button class="sm icon" data-act="settings" aria-label="${t('Settings')}">⚙️</button>`:'');
+  $('#whoBox').innerHTML=(a?`<span class="me">${esc(a.name)} · <span style="opacity:.8">${esc(posTxt(a))}${a.id===fam.headMid?' · '+t('Head'):a.id===fam.deputyMid?' · '+t('Assistant head'):''}</span></span><button class="sm icon" data-act="alerts" aria-label="${t('Alerts')}">🔔${n?`<b class="badge">${n}</b>`:''}</button>`:'')+(user&&(fams.length>1||invs.length)?`<button class="sm icon" data-act="families" aria-label="${t('Switch family')}" title="${t('Switch family')}">⇄${invs.length?`<b class="badge">${invs.length}</b>`:''}</button>`:'')+(user?`<button class="sm icon" data-act="settings" aria-label="${t('Settings')}">⚙️</button>`:'');
   $('#asbar').innerHTML=(full&&adminUser()&&actId!==myMid)?`<div class="asbar">${t('You are acting as')} ${esc(A()?.name)}. ${t('Entries you add are recorded for them.')} <button data-act="unswitch">${t('Back to me')}</button></div>`:'';
 }
 addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(VIEWS.includes(h)){tab=h;render();scrollTo(0,0)}});
@@ -362,47 +421,62 @@ function vAuth(){
   <div class="alt"><button class="link" data-act="authview" data-v="reset">${t('Forgot password?')}</button><button class="link" data-act="authview" data-v="create">${t('New household head? Create a family')}</button></div>
   <div class="alt"><button class="link" data-act="lang" data-v="${lang==='sw'?'en':'sw'}">${lang==='sw'?'English':'Kiswahili'}</button></div></div>`;
 }
-function vNoFamily(){if(pendingInvite)return`<div class="card auth"><h2>${t('You are invited')}</h2><p>${t('You have been invited to join the family')} <b>${esc(pendingInvite.family||'')}</b>.</p><div class="row"><button class="pri" data-act="joinfam">${t('Join this family')}</button><button data-act="signout">${t('Sign out')}</button></div></div>`;
-  return`<div class="card auth"><h2>${t('No family linked')}</h2><p>${t('You are signed in as')} <b>${esc(user.email)}</b>. ${t('This account is not part of a family. If you were invited, sign in with the same email the head used.')}</p><div class="row"><button data-act="authview2" data-v="create">${t('Create a family')}</button><button data-act="signout">${t('Sign out')}</button></div></div>`}
-const authErr=e=>({'auth/invalid-credential':t('Wrong email or password.'),'auth/wrong-password':t('Wrong email or password.'),'auth/user-not-found':t('No account with that email.'),'auth/email-already-in-use':t('An account with this email already exists. Sign in instead.'),'auth/weak-password':t('Choose a stronger password (at least 8 characters).'),'auth/too-many-requests':t('Too many attempts. Wait a few minutes and try again.'),'auth/network-request-failed':t('No internet connection.'),'permission-denied':t('You do not have permission to do this.')})[e?.code]||e?.message||String(e);
+function famListHtml(){return`<div class="list">${fams.map(f=>`<div class="item"><div class="row sp"><b>${esc(f.name||t('Family'))}</b>${f.fid===fid&&fam?`<span class="chip yes">${t('Open now')}</span>`:`<button type="button" class="sm pri" data-act="pickfam" data-id="${f.fid}">${t('Open')}</button>`}</div></div>`).join('')}${invs.map(i=>`<div class="item"><div class="row sp"><span>${t('Invitation to join the family')} <b>${esc(i.family||'')}</b></span><button type="button" class="sm pri" data-act="joinfam" data-id="${i.id}">${t('Join this family')}</button></div></div>`).join('')}</div>
+  <div class="row" style="margin-top:12px"><button type="button" class="sm" data-act="newfam">${t('Create another family')}</button></div>`}
+function vNoFamily(){
+  return`<div class="card auth"><h2>${invs.length?t('You are invited'):t('No family linked')}</h2><p>${t('You are signed in as')} <b>${esc(user.email)}</b>.${invs.length?'':' '+t('This account is not part of a family. If you were invited, sign in with the same email the head used.')}</p>${famListHtml()}<div class="alt"><button class="link" data-act="signout">${t('Sign out')}</button></div></div>`}
+function vPick(){return`<div class="card auth"><h2>${t('Choose a family')}</h2><p class="mut">${esc(user.email)} ${t('belongs to more than one family.')}</p>${famListHtml()}<div class="alt"><button class="link" data-act="signout">${t('Sign out')}</button></div></div>`}
+function vLock(){const f=fams.find(x=>x.fid===lockFid)||{};const nmF=esc(f.name||'');
+  const tail=`<div class="err" id="lockE"></div><button class="pri" type="submit">${t('Continue')}</button></form><div class="alt">${lockMode==='enter'?`<button class="link" data-act="lockforgot">${t('Forgot this family’s password?')}</button>`:''}${lockMode==='forgot'?`<button class="link" data-act="lockback">${t('Back')}</button>`:''}<button class="link" data-act="families2">${t('Open another family')}</button><button class="link" data-act="signout">${t('Sign out')}</button></div></div>`;
+  if(lockMode==='forgot')return`<div class="card auth"><h2>${t('Confirm it is you')}</h2><p class="mut">${t('Enter your Uchumika sign-in password. You can then choose a new password for the family')} <b>${nmF}</b>.</p><form id="lockF"><label>${t('Sign-in password')}<input type="password" name="pw" required autocomplete="current-password"></label>`+tail;
+  if(lockMode==='set')return`<div class="card auth"><h2>${t('Set a family password')}</h2><p class="mut">${t('You belong to more than one family, so each family has its own password. Choose a password for the family')} <b>${nmF}</b>. ${t('Use a different one for each family. You will be asked for it when you open this family after more than 24 hours.')}</p><form id="lockF"><label>${t('Family password (at least 6 characters)')}<input type="password" name="pw" required minlength="6" autocomplete="new-password"></label><label>${t('Repeat it')}<input type="password" name="pw2" required minlength="6" autocomplete="new-password"></label>`+tail;
+  return`<div class="card auth"><h2>${nmF}</h2><p class="mut">${t('Enter this family’s password. It is needed because this family has not been opened on this device in the last 24 hours.')}</p><form id="lockF"><label>${t('Family password')}<input type="password" name="pw" required autocomplete="current-password"></label>`+tail}
+async function lockSubmit(f){const pw=f.get('pw');const target=fams.find(x=>x.fid===lockFid);if(!target)return;
+  if(lockMode==='forgot'){needNet();await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,pw));lockMode='set';render();return}
+  if(lockMode==='set'){if(pw!==f.get('pw2'))throw new Error(t('The two passwords do not match.'));await saveKey(target.fid,pw)}
+  else if(!await checkKey(keys[target.fid],pw))throw new Error(t('Wrong family password.'));
+  lockFid=null;ready=false;render();stopSubs();await openFamily(target,++gen)}
+async function switchFamily(id){closeForm();lsSet('uch-as',null);ui.room='family';await onUser(user,{fid:id})}
+const authErr=e=>({'auth/invalid-credential':t('Wrong email or password.'),'auth/wrong-password':t('Wrong email or password.'),'auth/user-not-found':t('No account with that email.'),'auth/email-already-in-use':t('An account with this email already exists. Sign in instead.'),'auth/weak-password':t('Choose a stronger password (at least 8 characters).'),'auth/too-many-requests':t('Too many attempts. Wait a few minutes and try again.'),'auth/network-request-failed':t('No internet connection.'),'auth/requires-recent-login':t('Sign out and sign in again, then try once more.'),'permission-denied':t('You do not have permission to do this.')})[e?.code]||e?.message||String(e);
 async function createFamily(f){
-  const email=f.get('email').trim().toLowerCase();let u=auth.currentUser;
-  if(!u||u.email!==email)u=(await createUserWithEmailAndPassword(auth,email,f.get('pw'))).user;
-  const id=doc(collection(db,'families')).id,mid=uid();
-  await setDoc(doc(db,'families',id),{name:f.get('family').trim(),currency:f.get('currency'),headUid:u.uid,headMid:mid,deputyUid:'',deputyMid:'',review:{freq:'weekly',dow:'6',dom:28,qmonth:1,time:'19:00'},stockCats:[],createdAt:Date.now()});
-  await setDoc(doc(db,'users',u.uid),{fid:id,mid});
-  await setDoc(doc(db,'families',id,'members',mid),{id:mid,name:f.get('name').trim(),pos:f.get('pos'),email,uid:u.uid,head:true,access:defAccess('Father'),ts:Date.now()});
-  authView='signin';await onUser(u);location.hash='family';
+  needNet();let u=auth.currentUser;
+  if(!u){const email=f.get('email').trim().toLowerCase();justSigned=true;u=(await createUserWithEmailAndPassword(auth,email,f.get('pw'))).user}
+  const email=String(u.email||'').toLowerCase();
+  const id=doc(collection(db,'families')).id,mid=uid(),name=f.get('family').trim();
+  await hset(doc(db,'families',id),{name,currency:f.get('currency'),headUid:u.uid,headMid:mid,deputyUid:'',deputyMid:'',review:{freq:'weekly',dow:'6',dom:28,qmonth:1,time:'19:00'},stockCats:[],createdAt:Date.now()});
+  await hset(doc(db,'users',u.uid,'fams',id),{mid,name,ts:Date.now()});
+  await hset(doc(db,'families',id,'members',mid),{id:mid,name:f.get('name').trim(),pos:f.get('pos'),email,uid:u.uid,head:true,access:defAccess('Father'),ts:Date.now()});
+  authView='signin';closeForm();lsSet('uch-cur-'+u.uid,id);markOpen(id);location.hash='family';await onUser(u,{fid:id});
 }
+const invId=(f,e)=>f+'_'+String(e).toLowerCase();
 async function invite(m){
-  if(!m.email)throw new Error(t('Add an email address first.'));let newUid=m.uid;
+  needNet();if(!m.email)throw new Error(t('Add an email address first.'));let newUid=m.uid;
   if(!newUid){const tmp=initializeApp(firebaseConfig,'invite-'+uid());
     try{const a2=getAuth(tmp);const rnd=crypto.getRandomValues(new Uint32Array(4)).join('-')+'Aa1!';const cred=await createUserWithEmailAndPassword(a2,m.email,rnd);newUid=cred.user.uid;await signOut(a2)}
     catch(e){if(e.code!=='auth/email-already-in-use')throw e}
     finally{deleteApp(tmp).catch(()=>{})}
-    if(newUid)await setDoc(doc(db,'users',newUid),{fid,mid:m.id})}
-  if(!newUid){ // the email already has an Uchumika sign-in (for example from a deleted family): leave an invitation they accept after signing in
-    await setDoc(doc(db,'invites',m.email.toLowerCase()),{fid,mid:m.id,family:fam.name||'',by:actId,ts:Date.now()});
-    await updateDoc(fref('members',m.id),{invitedAt:Date.now(),pendingJoin:true});await sendPasswordResetEmail(auth,m.email).catch(()=>{});
-    toast(t('This person already has an Uchumika sign-in. They will see your invitation when they sign in.'));return 'existing'}
-  await updateDoc(fref('members',m.id),{uid:newUid,invitedAt:Date.now()});await sendPasswordResetEmail(auth,m.email);
+    if(newUid)await hset(doc(db,'users',newUid,'fams',fid),{mid:m.id,name:fam.name||'',ts:Date.now()})}
+  if(!newUid){ // the email already has an Uchumika sign-in (it may belong to other families): leave an invitation they accept after signing in
+    await hset(doc(db,'invites',invId(fid,m.email)),{email:m.email.toLowerCase(),fid,mid:m.id,family:fam.name||'',by:actId,ts:Date.now()});
+    await hupd(fref('members',m.id),{invitedAt:Date.now(),pendingJoin:true});
+    toast(t('This person already has an Uchumika sign-in. They will see your invitation in the app and can join this family with the same email.'));return 'existing'}
+  await hupd(fref('members',m.id),{uid:newUid,invitedAt:Date.now()});await sendPasswordResetEmail(auth,m.email);
 }
-
-async function joinFamily(){const iv=pendingInvite;if(!iv)return;
-  await setDoc(doc(db,'users',user.uid),{fid:iv.fid,mid:iv.mid});
-  await updateDoc(doc(db,'families',iv.fid,'members',iv.mid),{uid:user.uid,joinedAt:Date.now(),pendingJoin:false});
-  await deleteDoc(doc(db,'invites',String(user.email).toLowerCase())).catch(()=>{});pendingInvite=null;await onUser(user)}
+async function joinFamily(iv){if(!iv)return;needNet();
+  await hset(doc(db,'users',user.uid,'fams',iv.fid),{mid:iv.mid,name:iv.family||'',ts:Date.now()});
+  await hupd(doc(db,'families',iv.fid,'members',iv.mid),{uid:user.uid,joinedAt:Date.now(),pendingJoin:false});
+  await hdel(doc(db,'invites',iv.id)).catch(()=>{});closeForm();toast(t('You have joined the family')+' '+(iv.family||''));await onUser(user,{fid:iv.fid})}
 async function deleteFamily(){
-  if(!headUser())throw new Error(t('Only the household head can delete the family.'));
+  needNet();if(!headUser())throw new Error(t('Only the household head can delete the family.'));
   const ms=Object.values(D.members);let b=writeBatch(db),n=0;const flush=async()=>{if(n){await b.commit();b=writeBatch(db);n=0}};
   const add=async r=>{b.delete(r);if(++n>=400)await flush()};
   for(const c of COLS.filter(c=>c!=='members'))for(const id of Object.keys(D[c]))await add(fref(c,id));
   for(const id of Object.keys(D.chats))if(D.chats[id].by===myMid||D.chats[id].room==='family')await add(fref('chats',id));
-  for(const m of ms){if(m.email)await add(doc(db,'invites',m.email.toLowerCase()));if(m.uid&&m.uid!==user.uid)await add(doc(db,'users',m.uid))}
+  for(const m of ms){if(m.email)await add(doc(db,'invites',invId(fid,m.email)));if(m.uid)await add(doc(db,'users',m.uid,'fams',fid))}
   await flush();
   for(const m of ms)await add(fref('members',m.id));await flush();
-  await deleteDoc(doc(db,'users',user.uid));await deleteDoc(doc(db,'families',fid));
-  lsSet('uch-as',null);closeForm();toast(t('The family has been deleted.'));await onUser(user)}
+  await hdel(doc(db,'families',fid));await hdel(doc(db,'users',user.uid,'keys',fid)).catch(()=>{});
+  lsSet(keyKey(fid),null);lsSet('uch-cur-'+user.uid,null);lsSet('uch-as',null);closeForm();toast(t('The family has been deleted.'));await onUser(user)}
 
 /* ================= HOME ================= */
 function vHome(){
@@ -870,6 +944,7 @@ const FORMS={
   <label>${t('Extra stock categories (separate with commas)')}<input name="stockCats" value="${esc((fam.stockCats||[]).join(', '))}" placeholder="${t('e.g. Farm inputs, Pet food')}"></label>
   ${headUser()&&actId===myMid?`<h3>${t('Assistant household head')}</h3><label>${t('Acts on your behalf in everything. Only you can change this.')}<select name="deputy">${opt('',t('None'))}${activeMembers().filter(m=>!m.head&&m.uid).map(m=>opt(m.id,m.name+' · '+posTxt(m),m.id===fam.deputyMid)).join('')}</select></label>`:''}`:''}
   ${headUser()&&actId===myMid?`<h3>${t('Delete family')}</h3><p class="mut">${t('Deletes this family: all members and their emails, plans, records, stock and the family chat. Everyone becomes free to join or create another family. This cannot be undone.')}</p><button type="button" class="sm danger" data-act="delfamily">${t('Delete family')}</button>`:''}
+  <h3>${t('Your families')}</h3>${famListHtml()}${fams.length>1&&fid?`<div class="row" style="margin-top:8px"><button type="button" class="sm" data-act="fampw">${t('Change this family’s password')}</button></div>`:''}
   <h3>${t('Account')}</h3><p class="mut">${esc(user?.email||'')}</p><div class="row"><button type="button" class="sm" data-act="pwreset">${t('Change password')}</button><button type="button" class="sm" data-act="signout">${t('Sign out')}</button></div>`},
   save:async f=>{lang=f.get('lang');lsSet('uch-lang',lang);lsSet('uch-theme',f.get('theme')||'teal');lsSet('uch-mode',f.get('mode'));applyLook();
    if(isAdmin()&&fam){const upd={name:(f.get('family')||fam.name).trim(),currency:f.get('currency'),review:{freq:f.get('freq'),dow:f.get('dow'),dom:+f.get('dom')||28,qmonth:+f.get('qmonth')||1,time:f.get('time')||'19:00'},stockCats:String(f.get('stockCats')||'').split(',').map(x=>x.trim()).filter(Boolean)};
@@ -879,6 +954,10 @@ const FORMS={
    render()}},
  delfam:{t:()=>t('Delete family'),h:()=>`<p>${t('This permanently deletes the family')} <b>${esc(fam.name)}</b>: ${t('all members and their emails, budgets, goals, records, stock, reviews and the family chat. Each member’s sign-in stays, so they can join or create another family.')}</p><label>${t('Type the family name to confirm')}<input name="confirm" required autocomplete="off"></label>`,
   check:f=>String(f.get('confirm')).trim().toLowerCase()!==String(fam.name||'').trim().toLowerCase()?t('The name does not match.'):undefined,save:async()=>deleteFamily(),ok:()=>t('Delete family')},
+ families:{t:()=>t('Your families'),noSave:true,h:()=>`<p class="mut">${t('One email can belong to several families. Each family keeps its own records and, when you have more than one, its own password.')}</p>`+famListHtml()},
+ newfam:{t:()=>t('Create another family'),h:()=>`<p class="mut">${t('You will be the household head of the new family. Your other families are not affected.')}</p><label>${t('Family name')}<input name="family" required></label><label>${t('Your name')}<input name="name" required value="${esc(A()?.name||'')}"></label><label>${t('Your position')}<select name="pos">${POS.map(p=>opt(p,t(p),p===(A()?.pos||'Father'))).join('')}</select></label><label>${t('Currency')}<select name="currency">${CURS.map(c=>opt(c,c,c===cur())).join('')}</select></label>`,save:async f=>createFamily(f),ok:()=>t('Create family')},
+ fampw:{t:()=>t('Change this family’s password'),h:()=>`<label>${t('Current family password')}<input type="password" name="old" required autocomplete="current-password"></label><label>${t('New family password (at least 6 characters)')}<input type="password" name="pw" required minlength="6" autocomplete="new-password"></label><label>${t('Repeat it')}<input type="password" name="pw2" required minlength="6" autocomplete="new-password"></label>`,
+  check:f=>f.get('pw')!==f.get('pw2')?t('The two passwords do not match.'):undefined,save:async f=>{if(keys[fid]&&!await checkKey(keys[fid],f.get('old')))throw new Error(t('Wrong family password.'));await saveKey(fid,f.get('pw'));markOpen(fid)},ok:()=>t('Save')},
  confirm:{t:a=>a.t,h:a=>`<p>${esc(a.msg)}</p>`,save:async(f,a)=>a.run(),ok:a=>a.ok||t('Confirm')}
 };
 const indRow=(x,k)=>`<div class="indrow"><input type="hidden" name="ind_id" value="${esc(x.id||'')}"><input name="ind_name" maxlength="80" placeholder="${t('Indicator, e.g. Money saved')}" value="${esc(x.name)}"><select name="ind_type">${opt('number',t('Number'),x.type==='number'||!x.type)}${opt('text',t('Statement'),x.type==='text')}${opt('tick',t('Tick'),x.type==='tick')}</select><input name="ind_target" type="number" step="any" placeholder="${t('Target')}" value="${esc(x.target)}"><input name="ind_unit" maxlength="20" placeholder="${t('Unit')}" value="${esc(x.unit)}"></div>`;
@@ -928,14 +1007,21 @@ document.addEventListener('click',async e=>{
   try{switch(a){
   case'close':closeForm();break;
   case'authview':authView=b.dataset.v;render();break;
-  case'authview2':authView=b.dataset.v;await signOut(auth);break;
+  case'authview2':openForm('newfam');break;
   case'lang':lang=b.dataset.v;lsSet('uch-lang',lang);render();break;
-  case'signout':closeForm();lsSet('uch-as',null);authView='signin';await signOut(auth);break;
+  case'signout':closeForm();lsSet('uch-as',null);authView='signin';lockFid=null;famPicker=false;await signOut(auth);break;
   case'settings':openForm('settings');break;
   case'alerts':openForm('alerts');break;
   case'notify':await enableNotifications();if(curForm)closeForm();render();break;
   case'delfamily':closeForm();openForm('delfam');break;
-  case'joinfam':b.disabled=true;await joinFamily();break;
+  case'joinfam':b.disabled=true;try{await joinFamily(invs.find(i=>i.id===id))}finally{b.disabled=false}break;
+  case'pickfam':await switchFamily(id);break;
+  case'families':openForm('families');break;
+  case'families2':lockFid=null;famPicker=true;render();break;
+  case'newfam':closeForm();openForm('newfam');break;
+  case'fampw':closeForm();openForm('fampw');break;
+  case'lockforgot':lockMode='forgot';render();break;
+  case'lockback':lockMode=keys[lockFid]?'enter':'set';render();break;
   case'pwreset':await sendPasswordResetEmail(auth,user.email);closeForm();toast(t('Check your email for a password change link.'));break;
   case'form':openForm(b.dataset.f,b.dataset.f==='cook'?(b.dataset.d||null):id||null,{g:b.dataset.g,parent:b.dataset.parent,goal:b.dataset.goal,cat:b.dataset.cat});break;
   case'edit':openForm(D.items[id].kind,id);break;
@@ -951,7 +1037,7 @@ document.addEventListener('click',async e=>{
   case'invite':{b.disabled=true;const r=await invite(D.members[id]);if(r!=='existing')toast(t('Invitation sent to')+' '+D.members[id].email);break}
   case'delitem':confirmDo(t('Delete this item?'),t('It will be removed for everyone.'),()=>del('items',id),t('Delete'));break;
   case'delrec':confirmDo(t('Delete this entry?'),t('This cannot be undone.'),()=>del(b.dataset.c,id),t('Delete'));break;
-  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{const m=D.members[id];if(m?.uid)await deleteDoc(doc(db,'users',m.uid));if(m?.email)await deleteDoc(doc(db,'invites',m.email.toLowerCase())).catch(()=>{});if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
+  case'delmember':confirmDo(t('Remove')+' '+nm(id)+'?',t('Their access ends immediately. Their past entries stay in the records.'),async()=>{needNet();const m=D.members[id];if(m?.uid)await hdel(doc(db,'users',m.uid,'fams',fid));if(m?.email)await hdel(doc(db,'invites',invId(fid,m.email))).catch(()=>{});if(fam.deputyMid===id&&headUser())await updateDoc(doc(db,'families',fid),{deputyMid:'',deputyUid:''});await del('members',id);delete D.members[id];await recomputeAll()},t('Remove'));break;
   case'execute':confirmDo(t('Start execution for')+' '+monLabel(month)+'?',t('Members can now record against the plan. Pending items stay pending until you approve them one by one.'),()=>setDoc(fref('phases',month),{state:'execution',at:Date.now()}),t('Start'));break;
   case'reopen':confirmDo(t('Back to planning for')+' '+monLabel(month)+'?',t('Approved items stay approved.'),()=>setDoc(fref('phases',month),{state:'planning',at:Date.now()}),t('Confirm'));break;
   case'viewas':lsSet('uch-as',id);location.hash='home';render();break;
@@ -993,11 +1079,13 @@ document.addEventListener('submit',async e=>{
   if(id==='chatF'){e.preventDefault();const i=$('#chatIn'),text=i.value.trim();if(!text)return;i.value='';
     const room=ui.room,o={id:uid(),room,by:myMid,text:text.slice(0,1000),ts:Date.now(),readers:room==='family'?[]:room.split('__')};
     try{await setDoc(fref('chats',o.id),o)}catch(x){toast(authErr(x));i.value=text}return}
+  if(id==='lockF'){e.preventDefault();const f=new FormData(e.target),btn=e.target.querySelector('button[type=submit]');btn.disabled=true;
+    try{await lockSubmit(f)}catch(x){const er=$('#lockE');if(er)er.textContent=authErr(x)}finally{if(btn.isConnected)btn.disabled=false}return}
   if(!['signinF','createF','resetF'].includes(id))return;e.preventDefault();
   const f=new FormData(e.target),btn=e.target.querySelector('button[type=submit]'),err=$('#authE');btn.disabled=true;err.textContent='';
-  try{if(id==='signinF')await signInWithEmailAndPassword(auth,f.get('email').trim(),f.get('pw'));
+  try{if(id==='signinF'){justSigned=true;await signInWithEmailAndPassword(auth,f.get('email').trim(),f.get('pw'))}
     else if(id==='resetF'){await sendPasswordResetEmail(auth,f.get('email').trim());err.textContent=t('If that email has an account, a reset link is on its way.')}
-    else await createFamily(f)}catch(x){err.textContent=authErr(x)}finally{btn.disabled=false}
+    else await createFamily(f)}catch(x){justSigned=false;err.textContent=authErr(x)}finally{btn.disabled=false}
 });
 
 if('serviceWorker' in navigator&&location.protocol==='https:'&&!/localhost/.test(location.hostname))navigator.serviceWorker.register('sw.js').catch(()=>{});

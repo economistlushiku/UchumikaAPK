@@ -137,3 +137,6 @@ label.inline select{width:auto}
 #dlg [hidden]{display:none!important}
 img.logo{background:#000;padding:0;object-fit:cover}
 button.danger{background:var(--warn);color:#fff;border:0}
+#netbar:empty{display:none}
+.netbar{margin:8px auto 0;max-width:1100px;padding:8px 14px;border-radius:10px;font-size:14px;background:var(--soft);color:var(--ink,inherit)}
+.netbar.off{background:light-dark(#fff4d6,#3a3010);color:light-dark(#6b4e00,#f5dd9c)}
