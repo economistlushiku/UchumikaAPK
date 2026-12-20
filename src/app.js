@@ -442,7 +442,7 @@ function vFamily(){
   </div>
   <div class="sec note"><h3>How members join</h3><ol class="steps">
    <li>Add the member with their email address and choose what they can open. Tick <b>Send invitation email</b>.</li>
-   <li>They receive an email from Uchumika asking them to set a password. Their email is their username.</li>
+   <li>They receive an email from <b>noreply@uchumika-1b714.firebaseapp.com</b> titled <b>“Reset your password for Uchumika”</b> (check spam). That is the invitation: the link lets them choose their password. Their email is their username.</li>
    <li>They install the app (Android APK, or the web version on iPhone and computers) and sign in.</li>
    <li>Young children without email can be added without one. Use <b>Act as</b> to record their spending or ticks for them.</li>
    <li><b>Remove</b> takes a person’s access away immediately. <b>Who can see</b> on any budget line, goal or meal limits it to chosen members; the server enforces this.</li></ol></div>`;
