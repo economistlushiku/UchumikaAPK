@@ -124,3 +124,12 @@ Any change committed to the repository rebuilds the APK and web version automati
 | `www/` | Page, styles, icons, offline support |
 | `.github/workflows/build.yml` | Builds the APK and web version on GitHub |
 | `capacitor.config.json` | Android app settings (name, ID) |
+
+## What's new in 2.7
+- Goals, sub-goals and activities: a **Repeats** tick. When ticked, choose daily (time), weekly (days + time), monthly (dates + time) or yearly (months + dates + time). Not ticked = one date and time.
+- Goals follow their own deadlines, not the monthly budget phase.
+- Budget planning is in monthly lump sums. A **Repeat every month until December** tick copies an income or spending line to the later months; editing a later month can also change all the months after it.
+- Execution records only real events with date, time and "what exactly" (e.g. Utilities → electricity 20,000, cooking gas 30,000).
+- Savings have their own **Add saving** (planning) and **Record saving** (execution) buttons; spending keeps Need / Want.
+- **Next 3 activities** on the Home tab, the Android home-screen widget, and a small Windows desktop panel (tray icon).
+- Reminders 1 day, 12 hours and 1 hour before (any or all), on the phone and on Windows.

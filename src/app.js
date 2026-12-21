@@ -6,7 +6,7 @@ import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWith
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where,
   onSnapshot, setDoc as hset, updateDoc as hupd, deleteDoc as hdel, getDoc, getDocs, getDocFromCache, getDocsFromCache, writeBatch } from 'firebase/firestore';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { firebaseConfig } from './firebase-config.js';
@@ -55,9 +55,14 @@ const PRI=Object.fromEntries(OUTC);
 const INC=['Salary','Business income','Consulting','Farm income','Livestock & produce sales','Rent income','Allowances & bonuses','Casual work & side jobs','Own earnings','Pension','Interest & dividends','SACCO / VICOBA payout','Remittances from relatives','Gifts & support','Sale of assets','Loan received','Other income'];
 const TYPES=[['Need','Need'],['Want','Want'],['Saving','Saving']];
 const priOf=l=>l.pri||PRI[l.cat]||'Want';
+const SAVC=OUTC.filter(x=>x[1]==='Saving').map(x=>x[0]),SPENDC=OUTC.filter(x=>x[1]!=='Saving').map(x=>x[0]);
+const isSav=l=>l&&l.dir!=='in'&&(l.group||'general')!=='giving'&&priOf(l)==='Saving';
+const laterMonths=m=>{const out=[];let [y,mm]=m.split('-').map(Number);for(mm++;mm<=12;mm++)out.push(y+'-'+String(mm).padStart(2,'0'));return out};
 const GIVC=['Tithe','Offering','Church contributions','Weddings','Send-offs','Funerals','Other social contributions','Contingencies','Other'];
 const SLOTS=['Breakfast','Lunch','Dinner','Snack','Other'];
 const DOWS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const REMS=[['1d','1 day before',864e5],['12h','12 hours before',432e5],['1h','1 hour before',36e5]];
 const LEVELS=[['year','Yearly'],['quarter','Quarterly'],['month','Monthly'],['week','Weekly'],['day','Daily']];
 const LVI=Object.fromEntries(LEVELS.map(([k],i)=>[k,i]));
 const FREQS=[['daily','Every day'],['weekly','Once a week'],['weekdays','Selected days of the week'],['monthly','Once a month'],['monthdates','Selected dates of the month'],['once','Once, any time before the end']];
@@ -205,8 +210,9 @@ async function recomputeAll(){
 function effResp(a,d){let r=[...(a.resp||[])];
   Object.values(D.transfers).filter(x=>x.act===a.id&&x.status==='accepted'&&x.start<=d&&d<=x.end).forEach(x=>{r=r.map(m=>m===x.from?x.to:m)});return uniq(r)}
 function expected(a,d){if(d<a.start||d>a.end)return false;const day=+d.slice(8,10);
-  switch(a.freq){case'daily':return true;case'weekly':return dowIdx(d)===+(a.days?.[0]??0);case'weekdays':return(a.days||[]).map(Number).includes(dowIdx(d));
-    case'monthly':return day===+(a.dates?.[0]??1);case'monthdates':return(a.dates||[]).map(Number).includes(day);default:return false}}
+  const ds=a.days?.length?a.days:[0],dt=a.dates?.length?a.dates:[1];
+  switch(a.freq){case'daily':return true;case'weekly':case'weekdays':return ds.map(Number).includes(dowIdx(d));
+    case'monthly':case'monthdates':return dt.map(Number).includes(day);case'yearly':return(a.months||[]).map(Number).includes(+d.slice(5,7))&&dt.map(Number).includes(day);default:return false}}
 const actLogs=a=>Object.values(D.logs).filter(l=>l.act===a.id);
 const logDone=l=>l.type==='number'?Number(l.val)>0:l.type==='text'?!!String(l.text||'').trim():!!l.done;
 function actUnits(a,R,who){ // expected occurrences of an activity in range R, optionally for one member
@@ -227,9 +233,55 @@ function goalProgress(g,depth=0){
   if(!ind.length&&acts.length){const u=acts.map(a=>actUnits(a,[g.start,g.end]));const tu=sum(u,x=>x.units);if(tu)parts.push(sum(u,x=>x.done)/tu)}
   if(depth<5){const kids=items('goal').filter(k=>k.parent===g.id&&st(k)==='approved');kids.forEach(k=>parts.push(goalProgress(k,depth+1)))}
   return parts.length?sum(parts,x=>x)/parts.length:0}
-const schedTxt=a=>{const f=t((FREQS.find(x=>x[0]===a.freq)||[])[1]||'');
-  if(a.freq==='weekly')return f+' ('+t(DOWS[+(a.days?.[0]??0)])+')';if(a.freq==='weekdays')return f+': '+(a.days||[]).map(x=>t(DOWS[+x]).slice(0,3)).join(', ');
-  if(a.freq==='monthly')return f+' ('+t('day')+' '+(a.dates?.[0]??1)+')';if(a.freq==='monthdates')return f+': '+(a.dates||[]).join(', ');return f};
+const schedTxt=a=>{const tm=a.time?' · '+a.time:'';
+  if(a.freq==='once')return t('Once')+' · '+fmtD(a.start)+tm;if(a.freq==='daily')return t('Every day')+tm;
+  if(a.freq==='weekly'||a.freq==='weekdays')return t('Every week')+': '+(a.days?.length?a.days:[0]).map(x=>t(DOWS[+x]).slice(0,3)).join(', ')+tm;
+  if(a.freq==='monthly'||a.freq==='monthdates')return t('Every month')+': '+(a.dates?.length?a.dates:[1]).join(', ')+tm;
+  if(a.freq==='yearly')return t('Every year')+': '+(a.months||[]).map(m=>t(MONTHS[m-1]).slice(0,3)).join(', ')+' · '+(a.dates||[]).join(', ')+tm;return''};
+/* ---- repeat fields shared by goals and activities ---- */
+const normFreq=f=>f==='weekdays'?'weekly':f==='monthdates'?'monthly':['daily','weekly','monthly','yearly'].includes(f)?f:'daily';
+function schedFields(v,kind){const act=kind==='activity',rep=act?(v.freq&&v.freq!=='once'):!!v.rep,fq=normFreq(v.freq);
+  return`<label class="chk"><input type="checkbox" name="rep" value="1" id="repBox" ${rep?'checked':''}> ${t('Repeats')}</label>
+  <div class="repbox" ${rep?'':'hidden'}>
+   <label>${t('How often')}<select name="freq" id="aFreq">${[['daily','Every day'],['weekly','Every week'],['monthly','Every month'],['yearly','Every year']].map(([k,l])=>opt(k,t(l),k===fq)).join('')}</select></label>
+   <div class="fbox" data-f="weekly" ${fq==='weekly'?'':'hidden'}><label>${t('On which day(s)')}</label>${checks('days',DOWS.map((d,k)=>[k,t(d)]),(v.days||[]).map(String))}</div>
+   <div class="fbox" data-f="yearly" ${fq==='yearly'?'':'hidden'}><label>${t('In which month(s)')}</label>${checks('months',MONTHS.map((m,k)=>[k+1,t(m)]),(v.months||[]).map(String))}</div>
+   <div class="fbox dgrid" data-f="monthly yearly" ${/monthly|yearly/.test(fq)?'':'hidden'}><label>${t('On which date(s)')}</label>${checks('dates',[...Array(31)].map((_,k)=>[k+1,String(k+1)]),(v.dates||[]).map(String))}</div>
+   ${act?`<div class="two"><label>${t('From')}<input type="date" name="start" value="${esc(v.start)}"></label><label>${t('Until')}<input type="date" name="end" value="${esc(v.end)}"></label></div>`:''}
+  </div>
+  ${act?`<div class="oncebox" ${rep?'hidden':''}><label>${t('Date')}<input type="date" name="onDate" value="${esc(v.start)}"></label></div>`:''}
+  <div class="${act?'':'repbox'}" ${!act&&!rep?'hidden':''}><label>${t('Time')}<input type="time" name="time" value="${esc(v.time||'08:00')}"></label>
+  <label>${t('Reminders')}</label>${checks('rem',REMS.map(r=>[r[0],t(r[1])]),v.rem||['1d','12h','1h'])}</div>`}
+function readSched(f,kind){const act=kind==='activity',rep=f.get('rep')==='1',o={time:f.get('time')||'',rem:f.getAll('rem')};
+  if(!rep){if(act){const d=f.get('onDate');if(!d)throw new Error(t('Choose the date.'));return{...o,freq:'once',start:d,end:d,days:[],dates:[],months:[]}}
+    return{rep:false,freq:'',days:[],dates:[],months:[],time:'',rem:[]}}
+  const fq=f.get('freq');Object.assign(o,{freq:fq,days:fq==='weekly'?f.getAll('days').map(Number):[],dates:/monthly|yearly/.test(fq)?f.getAll('dates').map(Number):[],months:fq==='yearly'?f.getAll('months').map(Number):[]});
+  if(fq==='weekly'&&!o.days.length)throw new Error(t('Choose the day(s) of the week.'));if(/monthly|yearly/.test(fq)&&!o.dates.length)throw new Error(t('Choose the date(s).'));if(fq==='yearly'&&!o.months.length)throw new Error(t('Choose the month(s).'));
+  if(act){o.start=f.get('start');o.end=f.get('end');if(!o.start||!o.end)throw new Error(t('Choose the start and end dates.'))}else o.rep=true;return o}
+/* ---- upcoming activities, reminders, home-screen / desktop display ---- */
+const occAt=(x,d)=>{const[h,m]=(x.time||'08:00').split(':').map(Number);const z=pd(d);z.setHours(h||0,m||0,0,0);return+z};
+function upcoming(days=45){const now=Date.now(),td=today(),out=[];
+  const acts=items('activity').filter(a=>st(a)==='approved'&&a.end>=td),gs=items('goal').filter(g=>st(g)==='approved'&&g.rep&&g.end>=td&&(g.who||[]).includes(actId));
+  for(let k=0;k<=days;k++){const d=addDays(td,k);
+    acts.forEach(a=>{const on=a.freq==='once'?(d===a.start||(k===0&&a.start<d&&d<=a.end)):expected(a,d);if(!on||!effResp(a,d).includes(actId))return;
+      if(actLogs(a).some(l=>(a.freq==='once'||l.date===d)&&l.for===actId&&logDone(l)))return;out.push({id:a.id,d,at:occAt(a,d),title:a.title,time:a.time||'',rem:a.rem||['1d','12h','1h']})});
+    gs.forEach(g=>{if(d<g.start||!expected(g,d))return;out.push({id:g.id,d,at:occAt(g,d),title:g.title,time:g.time||'',rem:g.rem||[]})})}
+  return out.filter(e=>e.at>=now||e.d===td).sort((a,b)=>a.at-b.at)}
+function next3(){const seen=new Set(),r=[];for(const e of upcoming()){if(seen.has(e.id))continue;seen.add(e.id);r.push(e);if(r.length===3)break}return r}
+const whenTxt=e=>(e.d===today()?t('Today'):e.d===addDays(today(),1)?t('Tomorrow'):fmtD(e.d,{weekday:'short',day:'numeric',month:'short'}))+(e.time?' · '+e.time:'');
+const whenAbs=e=>fmtD(e.d,{weekday:'short',day:'numeric',month:'short'})+(e.time?' · '+e.time:'');
+const WidgetBridge=registerPlugin('UchumikaWidget');
+let deskKey='',deskT=0;
+function deskSync(){clearTimeout(deskT);deskT=setTimeout(async()=>{if(!A()||!ready)return;
+  const n3=next3(),rems=upcoming(14).flatMap(e=>(e.rem||[]).map(r=>{const R0=REMS.find(x=>x[0]===r);return R0?{at:e.at-R0[2],title:e.title,body:t(R0[1])+' · '+whenTxt(e)}:null}).filter(Boolean)).filter(x=>x.at>Date.now()).sort((a,b)=>a.at-b.at).slice(0,60);
+  const key=JSON.stringify([fid,n3.map(e=>[e.id,e.at,e.title]),rems.map(r=>[r.at,r.title]),notifyOK(),lang]);if(key===deskKey)return;deskKey=key;
+  const items3=n3.map(e=>({title:e.title,when:whenAbs(e),at:e.at}));
+  try{if(Capacitor.getPlatform()==='android')await WidgetBridge.setItems({items:JSON.stringify(items3),title:t('Next activities')+(fam?.name?' · '+fam.name:''),empty:t('Nothing coming up')})}catch(e){}
+  try{if(Capacitor.isNativePlatform()&&notifyOK()){const pend=await LocalNotifications.getPending();const old=(pend.notifications||[]).filter(n=>n.id>=700000&&n.id<700100);if(old.length)await LocalNotifications.cancel({notifications:old.map(n=>({id:n.id}))});
+    if(rems.length)await LocalNotifications.schedule({notifications:rems.map((r,i)=>({id:700000+i,title:r.title,body:r.body,schedule:{at:new Date(r.at),allowWhileIdle:true}}))})}}catch(e){}
+  try{if(window.uchumikaDesk)window.uchumikaDesk.update({next:items3,reminders:rems,labels:{title:t('Next activities'),empty:t('Nothing coming up'),open:t('Open Uchumika'),widget:t('Show on desktop'),startup:t('Start with Windows'),quit:t('Quit'),family:fam?.name||''}})}catch(e){}
+ },600)}
+setInterval(()=>{deskKey='';deskSync()},15*60e3);
 
 /* ================= money logic ================= */
 function lineSpent(l){return sum(Object.values(D.spend).filter(s=>s.line===l.id&&s.status!=='pending'&&s.status!=='rejected'),s=>s.amt)}
@@ -350,7 +402,7 @@ function render(){
   const ae=document.activeElement;
   if(tab==='chat'&&ae?.id==='chatIn'&&ready&&A()){const box=$('#msgs');if(box){box.innerHTML=chatMsgsHtml();box.scrollTop=box.scrollHeight}return}
   if(ae&&ae.closest&&ae.closest('#view')&&/INPUT|SELECT|TEXTAREA/.test(ae.tagName)){held=true;return}
-  held=false;const v=$('#view');applyLook();for(const k in MENUS)delete MENUS[k];menuN=0;
+  held=false;const v=$('#view');applyLook();deskSync();for(const k in MENUS)delete MENUS[k];menuN=0;
   if(!configured){hdr(false);v.innerHTML=`<div class="card auth"><h2>${t('Almost ready')}</h2><p>${t('This copy of Uchumika is not connected to Firebase yet.')}</p></div>`;return}
   if(!user){hdr(false);v.innerHTML=vAuth();return}
   if(!ready){hdr(false);v.innerHTML='<p class="mut">'+esc(failMsg||t('Loading your family…'))+'</p>';return}
@@ -400,7 +452,8 @@ function itemActs(i,prim='',extra=''){
   const b=[];const s=st(i);let first='';
   if(isAdmin()){if(s==='pending')first=`<button class="sm pri" data-act="approve" data-id="${i.id}">${t('Approve')}</button>`;else if(s==='rejected')b.push(`<button data-act="approve" data-id="${i.id}">${t('Approve')}</button>`);if(s!=='rejected')b.push(`<button data-act="reject" data-id="${i.id}">${t('Reject')}</button>`);b.push(`<button data-act="aud" data-id="${i.id}">${t('Who can see')}</button>`)}
   else if(i.scope==='personal'&&i.owner===actId)b.push(`<button data-act="aud" data-id="${i.id}">${t('Share with')}</button>`);
-  if(canEdit(i))b.push(`<button data-act="edit" data-id="${i.id}">${t('Edit')}</button>`,`<button data-act="delitem" data-id="${i.id}">${t('Delete')}</button>`);
+  if(canEdit(i))b.push(`<button data-act="edit" data-id="${i.id}">${t('Edit')}</button>`,`<button data-act="delitem" data-id="${i.id}">${i.series?t('Delete this month only'):t('Delete')}</button>`);
+  if(canEdit(i)&&i.series&&laterMonths(i.month).length&&phase(i.month)==='planning')b.push(`<button data-act="delseries" data-id="${i.id}">${t('Delete this and later months')}</button>`);
   const m=moreBtn(extra+b.join(''));
   return(first||prim||m)?`<div class="acts">${first}${prim}${m}</div>`:'';
 }
@@ -408,8 +461,8 @@ const planning=()=>phase(month)==='planning';
 const addLbl=(admin,member)=>isAdmin()?t(admin):t(member);
 function phaseBanner(){
   const p=phase(month),pend=Object.values(D.items).filter(i=>st(i)==='pending').length;
-  if(p==='execution')return`<div class="banner exec"><div><b>${t('Execution phase')} · ${monLabel(month)}</b><div class="mut">${t('Record what happens: spending, income, activities and meals.')}${pend?' '+pend+' '+t('suggestions awaiting approval.'):''}</div></div>${isAdmin()?`<button class="sm" data-act="reopen">${t('Back to planning')}</button>`:''}</div>`;
-  return`<div class="banner plan"><div><b>${t('Planning phase')} · ${monLabel(month)}</b><div class="mut">${t('Add income, spending, goals and meals for the month. The heads approve each item.')}${pend?' '+pend+' '+t('awaiting approval.'):''}</div></div>${isAdmin()?`<button class="sm pri" data-act="execute">${t('Start execution')}</button>`:''}</div>`;
+  if(p==='execution')return`<div class="banner exec"><div><b>${t('Execution phase')} · ${monLabel(month)}</b><div class="mut">${t('Record what happens, with date and time: spending, income, savings and meals.')}${pend?' '+pend+' '+t('suggestions awaiting approval.'):''}</div></div>${isAdmin()?`<button class="sm" data-act="reopen">${t('Back to planning')}</button>`:''}</div>`;
+  return`<div class="banner plan"><div><b>${t('Planning phase')} · ${monLabel(month)}</b><div class="mut">${t('Add income, spending, savings and meals for the month. The heads approve each item.')}${pend?' '+pend+' '+t('awaiting approval.'):''}</div></div>${isAdmin()?`<button class="sm pri" data-act="execute">${t('Start execution')}</button>`:''}</div>`;
 }
 const scopeSeg=()=>seg('scope',ui.scope,[['family',t('Family')],['personal',t('Personal')]]);
 const pwho=()=>isAdmin()?(ui.pwho&&D.members[ui.pwho]?ui.pwho:actId):actId;
@@ -514,20 +567,23 @@ function vHome(){
   const a=A(),d=today(),out=[];
   out.push(`<div class="sec"><h2>${t('Habari')}, ${esc(a.name)}</h2><p class="mut" style="margin:4px 0 14px">${esc(posTxt(a))}${a.id===fam.headMid?' · '+t('Household head'):a.id===fam.deputyMid?' · '+t('Assistant head'):''} · ${fmtD(d,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p>${phaseBanner()}</div>`);
   const al=alerts();if(al.length)out.push(sec(t('Needs attention'),`<div class="list">${al.map(x=>`<a class="alert" href="#${x.go}">${esc(x.txt)}</a>`).join('')}</div>`));
-  if(!notifyOK())out.push(`<div class="sec note row sp"><span>${t('Turn on reminders to get stock alerts and review meeting reminders on this device.')}</span><button class="sm pri" data-act="notify">${t('Turn on reminders')}</button></div>`);
+  if(!notifyOK())out.push(`<div class="sec note row sp"><span>${t('Turn on reminders to get activity, stock and review meeting reminders on this device.')}</span><button class="sm pri" data-act="notify">${t('Turn on reminders')}</button></div>`);
   const tr=Object.values(D.transfers).filter(x=>x.to===actId&&x.status==='pending');
   if(tr.length)out.push(sec(t('Requests for you'),`<div class="list">${tr.map(x=>`<div class="item"><div><b>${esc(nm(x.from))}</b> ${t('asks you to take over')} <b>${esc(D.items[x.act]?.title)}</b> ${t('from')} ${fmtD(x.start)} ${t('to')} ${fmtD(x.end)}.${x.note?' '+esc(x.note):''}</div><div class="acts"><button class="sm pri" data-act="traccept" data-id="${x.id}">${t('Accept')}</button><button class="sm" data-act="trdecline" data-id="${x.id}">${t('Decline')}</button></div></div>`).join('')}</div>`));
   const tasks=myTasks(d);
-  out.push(sec(t('My tasks today'),tasks.length?`<div class="list">${tasks.map(({a:x,logged})=>`<div class="item"><div class="t"><div><b>${esc(x.title)}</b><div class="mut">${esc(D.items[x.goal]?.title||'')} · ${esc(schedTxt(x))}</div></div>${logged?`<span class="chip yes">${t('Recorded')}</span>`:''}</div>${planning()?'':`<div class="acts"><button class="sm pri" data-act="form" data-f="log" data-id="${x.id}">${t('Record')}</button><button class="sm" data-act="form" data-f="transfer" data-id="${x.id}">${t('Ask someone to cover')}</button></div>`}</div>`).join('')}</div>`:empty(t('No tasks scheduled for you today.'))));
+  {const n3=next3();out.push(sec(t('Next activities'),n3.length?`<div class="list">${n3.map(e=>`<div class="item"><div class="t"><div><b>${esc(e.title)}</b><div class="mut">${esc(whenTxt(e))}</div></div>${e.rem?.length?`<span class="chip" title="${t('Reminders')}">🔔 ${e.rem.length}</span>`:''}</div></div>`).join('')}</div>${Capacitor.getPlatform()==='android'?`<p class="mut">${t('Tip: add the Uchumika widget to your phone’s home screen to see these there.')}</p>`:''}`:empty(t('Nothing coming up'))))}
+  out.push(sec(t('My tasks today'),tasks.length?`<div class="list">${tasks.map(({a:x,logged})=>`<div class="item"><div class="t"><div><b>${esc(x.title)}</b><div class="mut">${esc(D.items[x.goal]?.title||'')} · ${esc(schedTxt(x))}</div></div>${logged?`<span class="chip yes">${t('Recorded')}</span>`:''}</div><div class="acts"><button class="sm pri" data-act="form" data-f="log" data-id="${x.id}">${t('Record')}</button></div></div>`).join('')}</div>`:empty(t('No tasks scheduled for you today.'))));
   const nr=nextReviewDate();
   out.push(`<div class="sec grid"><div class="card"><h3>${t('Next family review')}</h3><p style="margin:8px 0 0;font:600 18px 'Inter Tight'">${nr?esc(fmtRev(nr)):t('Not scheduled yet')}</p><p class="mut">${esc(reviewTxt())}</p></div>
   <div class="card"><h3>${t('Quick actions')}</h3><div class="row" style="margin-top:10px">${(planning()?[
     acc('budget')&&`<button class="pri" data-act="form" data-f="budget" data-dir="in">${addLbl('Add income','Suggest income')}</button>`,
     acc('budget')&&`<button class="pri" data-act="form" data-f="budget">${addLbl('Add spending','Suggest spending')}</button>`,
+    acc('budget')&&`<button data-act="form" data-f="budget" data-sv="1">${addLbl('Add saving','Suggest saving')}</button>`,
     `<button data-act="form" data-f="goal">${addLbl('Add goal','Suggest a goal')}</button>`,
     acc('meals')&&`<button data-act="form" data-f="meal">${t('Suggest a meal')}</button>`]:[
     acc('budget')&&`<button class="pri" data-act="form" data-f="spend">${t('Record spending')}</button>`,
     acc('budget')&&`<button data-act="form" data-f="spend" data-dir="in">${t('Record income')}</button>`,
+    acc('budget')&&`<button data-act="form" data-f="spend" data-sv="1">${t('Record saving')}</button>`,
     `<button data-act="form" data-f="log">${t('Record activity')}</button>`,
     acc('meals')&&`<button data-act="form" data-f="cook">${t('Record cooking')}</button>`,
     acc('stock')&&`<button data-act="form" data-f="request">${t('Ask for something')}</button>`]).filter(Boolean).join('')}</div></div></div>`);
@@ -567,15 +623,16 @@ function budgetStats(m,scope,group='general',who){
   const pin=own+fromFam,pout=sum(lines.filter(l=>l.dir!=='in'),l=>l.amt);
   const aout=sum(sp.filter(s=>s.dir!=='in'),s=>s.amt),ain=sum(sp.filter(s=>s.dir==='in'),s=>s.amt)+sum(alloc,l=>lineSpent(l));
   const pri={Need:0,Want:0,Saving:0};lines.filter(l=>l.dir!=='in').forEach(l=>{const p=priOf(l);pri[p]=(pri[p]||0)+(Number(l.amt)||0)});
-  return{lines,alloc,sp,pin,pout,aout,ain,pri,fromFam,own}}
+  const asav=sum(sp.filter(x=>x.dir!=='in'&&kindOfSpend(x)==='Saving'),x=>x.amt);
+  return{lines,alloc,sp,pin,pout,aout,ain,pri,fromFam,own,psav:pri.Saving,pspend:pri.Need+pri.Want,asav,aspend:aout-asav}}
 function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giving',over=!inc&&a>l.amt,p=l.amt?a/l.amt*100:0;
-  const sub=[catLabel(l)];if(!inc&&!giv)sub.push(t(priOf(l)));
+  const sub=[catLabel(l)];if(!inc&&!giv&&priOf(l)!=='Saving')sub.push(t(priOf(l)));if(l.series)sub.push(t('monthly'));
   if(l.member&&(giv||l.cat===ALLOW))sub.push((giv?'':t('for')+' ')+nm(l.member));
-  if(inc&&l.earner)sub.push(t('earned by')+' '+nm(l.earner));if(!inc&&!giv&&(l.payer||l.resp))sub.push(t('paid by')+' '+nm(l.payer||l.resp));
+  if(inc&&l.earner)sub.push(t('earned by')+' '+nm(l.earner));if(!inc&&!giv&&(l.payer||l.resp))sub.push((priOf(l)==='Saving'?t('saved by'):t('paid by'))+' '+nm(l.payer||l.resp));
   if(l.scope==='personal'&&isAdmin())sub.push(t('personal')+' · '+nm(l.owner));if(st(l)!=='approved'&&l.by!==actId)sub.push(t('from')+' '+nm(l.by));
   const showBar=st(l)==='approved'&&(phase(l.month)==='execution'||a>0);
   return`<div class="item ${st(l)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(itemTitle(l))}</b><div class="mut">${sub.map(esc).join(' · ')}</div></div><div style="text-align:right"><div class="amt">${money(l.amt)}</div>${st(l)!=='approved'?chip(st(l)):''}</div></div>
-  ${showBar?`${bar(p,over)}<div class="mut">${inc?t('Received'):t('Spent')} ${money(a)}${!inc?' · '+(over?money(a-l.amt)+' '+t('over budget'):money(l.amt-a)+' '+t('left')):''}</div>`:''}
+  ${showBar?`${bar(p,over)}<div class="mut">${inc?t('Received'):priOf(l)==='Saving'?t('Saved'):t('Spent')} ${money(a)}${!inc?' · '+(over?money(a-l.amt)+' '+t('over budget'):money(l.amt-a)+' '+t('left')):''}</div>`:''}
   ${l.hnote?`<div class="mut">${t('Head’s note')}: ${esc(l.hnote)}</div>`:''}${ro?'':itemActs(l)}</div>`}
 function vBudget(){
   const m=month,plan=phase(m)==='planning',sc=ui.scope,who=sc==='personal'?pwho():null,s=budgetStats(m,sc,'general',who);
@@ -590,25 +647,26 @@ function vBudget(){
   const inc=all.filter(l=>l.dir==='in'),exp=all.filter(l=>l.dir!=='in');
   const allocAll=sc==='personal'?items('budget').filter(i=>i.month===m&&i.scope!=='personal'&&i.cat===ALLOW&&i.member===who):[];
   const log=s.sp.slice().concat(spendVisible().filter(x=>x.date.slice(0,7)===m&&x.status==='pending'&&(sc==='family'?!x.personal:x.personal&&(x.for||x.by)===who))).sort((a,b)=>b.date.localeCompare(a.date)||(b.ts||0)-(a.ts||0));
-  const btns=plan?[`<button class="pri" data-act="form" data-f="budget" data-dir="in">${addLbl('Add income','Suggest income')}</button>`,`<button class="pri" data-act="form" data-f="budget">${addLbl('Add spending','Suggest spending')}</button>`,sc==='personal'?`<button data-act="form" data-f="fund">${t('Funding')}</button>`:'']
-    :[`<button class="pri" data-act="form" data-f="spend">${t('Record spending')}</button>`,`<button data-act="form" data-f="spend" data-dir="in">${t('Record income')}</button>`];
-  const groups=TYPES.map(([k,l])=>[k,l,exp.filter(x=>priOf(x)===k)]).filter(x=>x[2].length);
+  const btns=plan?[`<button class="pri" data-act="form" data-f="budget" data-dir="in">${addLbl('Add income','Suggest income')}</button>`,`<button class="pri" data-act="form" data-f="budget">${addLbl('Add spending','Suggest spending')}</button>`,`<button class="pri" data-act="form" data-f="budget" data-sv="1">${addLbl('Add saving','Suggest saving')}</button>`,sc==='personal'?`<button data-act="form" data-f="fund">${t('Funding')}</button>`:'']
+    :[`<button class="pri" data-act="form" data-f="spend">${t('Record spending')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-dir="in">${t('Record income')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-sv="1">${t('Record saving')}</button>`];
+  const groups=[['Need','Needs'],['Want','Wants']].map(([k,l])=>[k,l,exp.filter(x=>priOf(x)===k)]).filter(x=>x[2].length),savs=exp.filter(x=>priOf(x)==='Saving');
   return`<div class="sec">${phaseBanner()}</div>
   <div class="sec row sp"><h2>${t('Budget')}</h2><div class="row">${scopeSeg()}${sc==='personal'&&isAdmin()?`<select class="inline" data-act-change="pwho" aria-label="${t('Whose budget')}">${members().map(mm=>opt(mm.id,mm.name,mm.id===who)).join('')}</select>`:''}</div></div>
   <div class="sec row">${btns.join('')}</div>
   <div class="sec figs">
-    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending')}</span><b>${money(s.pout)}</b></div>
-    ${plan?`<div class="fig"><span class="mut">${t('Balance')}</span><b class="${bal<0?'neg':'pos'}">${money(bal)}</b></div><div class="fig"><span class="mut">${t('Savings rate')}</span><b>${Math.round(sr*100)}%</b></div>`
-    :`<div class="fig"><span class="mut">${t('Received so far')}</span><b>${money(s.ain)}</b></div><div class="fig"><span class="mut">${t('Spent so far')}</span><b>${money(s.aout)}</b></div><div class="fig"><span class="mut">${t('Left to spend')}</span><b class="${s.pout-s.aout<0?'neg':''}">${money(s.pout-s.aout)}</b></div>`}</div>
+    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending')}</span><b>${money(s.pspend)}</b></div><div class="fig"><span class="mut">${t('Planned savings')}</span><b>${money(s.psav)}</b></div>
+    ${plan?`<div class="fig"><span class="mut">${t('Balance')}</span><b class="${bal<0?'neg':'pos'}">${money(bal)}</b></div>`
+    :`<div class="fig"><span class="mut">${t('Received so far')}</span><b>${money(s.ain)}</b></div><div class="fig"><span class="mut">${t('Spent so far')}</span><b>${money(s.aspend)}</b></div><div class="fig"><span class="mut">${t('Saved so far')}</span><b>${money(s.asav)}</b></div><div class="fig"><span class="mut">${t('Left to spend')}</span><b class="${s.pspend-s.aspend<0?'neg':''}">${money(s.pspend-s.aspend)}</b></div>`}</div>
   ${sc==='personal'?`<div class="sec card"><h3>${t('Where the money comes from')}</h3><div class="kv"><span>${t('From the family budget')}</span><b>${money(s.fromFam)}</b><span>${t('From own efforts')}</span><b>${money(s.own)}</b><span>${t('Total available')}</span><b>${money(s.pin)}</b></div>${allocAll.some(x=>st(x)==='pending')?`<p class="mut">${t('The family part is waiting for the heads’ approval.')}</p>`:''}</div>`:''}
   ${s.pout?`<div class="sec card"><h3>${t('Needs, wants and savings')}</h3><div class="split"><i style="width:${s.pri.Need/tot*100}%;background:var(--teal)"></i><i style="width:${s.pri.Want/tot*100}%;background:var(--amb)"></i><i style="width:${s.pri.Saving/tot*100}%;background:var(--ok)"></i></div>
    <div class="mut">${t('Needs')} ${pct(s.pri.Need,tot)}% · ${t('Wants')} ${pct(s.pri.Want,tot)}% · ${t('Savings')} ${pct(s.pri.Saving,tot)}% — ${t('a common guide is 50 / 30 / 20.')}</div>${checks.length?`<ul class="steps">${checks.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:''}</div>`:''}
   ${sec(t('Income'),`<div class="list">${allocAll.map(l=>lineCard({...l,dir:'in',desc:t('From the family budget')},true)).join('')}${inc.map(l=>lineCard(l)).join('')}${inc.length||allocAll.length?'':empty(t('No income planned for this month.'))}</div>`)}
-  ${sec(t('Spending'),groups.length?groups.map(([k,l,ls])=>`<div class="grp"><div class="grph"><span>${t(l==='Saving'?'Savings':l+'s')}</span><b>${money(sum(ls.filter(x=>st(x)==='approved'),x=>x.amt))}</b></div><div class="list">${ls.map(x=>lineCard(x)).join('')}</div></div>`).join(''):empty(t('No spending planned for this month.')))}
+  ${sec(t('Spending'),groups.length?groups.map(([k,l,ls])=>`<div class="grp"><div class="grph"><span>${t(l)}</span><b>${money(sum(ls.filter(x=>st(x)==='approved'),x=>x.amt))}</b></div><div class="list">${ls.map(x=>lineCard(x)).join('')}</div></div>`).join(''):empty(t('No spending planned for this month.')))}
+  ${sec(t('Savings'),savs.length?`<div class="list">${savs.map(x=>lineCard(x)).join('')}</div>`:empty(t('No savings planned for this month.')))}
   ${log.length||!plan?sec(t('Money records'),log.length?spendTable(log):empty(t('Nothing recorded this month.'))):''}`;
 }
 function spendTable(rows){
-  return`<table class="stack"><thead><tr><th>${t('Date')}</th><th>${t('Member')}</th><th>${t('Item')}</th><th class="n">${t('Amount')}</th><th>${t('Status')}</th><th>${t('Reason / note')}</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${fmtD(s.date)}</td><td>${esc(nm(s.for||s.by))}</td><td>${esc(spendName(s))}</td><td class="n">${s.dir==='in'?'+':''}${money(s.amt)}</td><td>${s.status==='pending'?chip('pending'):s.status==='rejected'?chip('rejected'):yn(s.followed)}</td><td>${esc([s.reason,s.note].filter(Boolean).join(' · '))}</td><td>${(isAdmin()||(s.by===actId&&s.status!=='ok'))?`<button class="sm link" data-act="delrec" data-c="spend" data-id="${s.id}">${t('Delete')}</button>`:''}</td></tr>`).join('')}</tbody></table>`}
+  return`<table class="stack"><thead><tr><th>${t('When')}</th><th>${t('Member')}</th><th>${t('Item')}</th><th class="n">${t('Amount')}</th><th>${t('Status')}</th><th>${t('Reason / note')}</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${fmtD(s.date)}${s.time?' · '+esc(s.time):''}</td><td>${esc(nm(s.for||s.by))}</td><td>${esc(spendName(s))}${s.what?' · '+esc(s.what):''}</td><td class="n">${s.dir==='in'?'+':''}${money(s.amt)}</td><td>${s.status==='pending'?chip('pending'):s.status==='rejected'?chip('rejected'):yn(s.followed)}</td><td>${esc([s.reason,s.note].filter(Boolean).join(' · '))}</td><td>${(isAdmin()||(s.by===actId&&s.status!=='ok'))?`<button class="sm link" data-act="delrec" data-c="spend" data-id="${s.id}">${t('Delete')}</button>`:''}</td></tr>`).join('')}</tbody></table>`}
 
 /* ================= GIVING ================= */
 function vGiving(){
@@ -627,35 +685,34 @@ function vGiving(){
 function actRow(a){
   const d=today(),rs=effResp(a,d),base=a.resp||[],plan=planning();const u=actUnits(a,[maxS(a.start,month+'-01'),range('month',month)[1]]);
   const tr=Object.values(D.transfers).filter(x=>x.act===a.id&&x.status==='accepted'&&x.end>=d);
-  const ok=st(a)==='approved',canLog=ok&&!plan&&(isAdmin()||rs.includes(actId)||base.includes(actId));
-  const prim=(canLog?`<button class="sm pri" data-act="form" data-f="log" data-id="${a.id}">${t('Record')}</button>`:'')+(!plan&&ok&&base.includes(actId)?`<button class="sm" data-act="form" data-f="transfer" data-id="${a.id}">${t('Ask someone to cover')}</button>`:'');
+  const ok=st(a)==='approved',canLog=ok&&a.start<=d&&(isAdmin()||rs.includes(actId)||base.includes(actId));
+  const prim=(canLog?`<button class="sm pri" data-act="form" data-f="log" data-id="${a.id}">${t('Record')}</button>`:'')+(ok&&a.freq!=='once'&&base.includes(actId)?`<button class="sm" data-act="form" data-f="transfer" data-id="${a.id}">${t('Ask someone to cover')}</button>`:'');
   const more=isAdmin()&&ok?`<button data-act="form" data-f="assign" data-id="${a.id}">${t('Change who is responsible')}</button>`:'';
-  return`<div class="act ${st(a)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(a.title)}</b> ${!ok?chip(st(a)):''}<div class="mut">${esc(schedTxt(a))} · ${rs.map(nm).map(esc).join(', ')||'—'}${tr.length?' · '+tr.map(x=>esc(nm(x.to))+' '+t('covering for')+' '+esc(nm(x.from))+' '+t('until')+' '+fmtD(x.end)).join('; '):''}</div></div>${u.units&&!plan?`<span class="chip">${pct(u.done,u.units)}%</span>`:''}</div>
+  return`<div class="act ${st(a)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(a.title)}</b> ${!ok?chip(st(a)):''}<div class="mut">${esc(schedTxt(a))} · ${rs.map(nm).map(esc).join(', ')||'—'}${tr.length?' · '+tr.map(x=>esc(nm(x.to))+' '+t('covering for')+' '+esc(nm(x.from))+' '+t('until')+' '+fmtD(x.end)).join('; '):''}</div></div>${u.units?`<span class="chip">${pct(u.done,u.units)}%</span>`:''}</div>
   ${itemActs(a,prim,more)}</div>`}
 function goalCard(g,depth=0){
   const p=Math.round(goalProgress(g)*100),kids=items('goal').filter(k=>k.parent===g.id&&scopeMatch(k)).sort((a,b)=>a.start.localeCompare(b.start));
-  const acts=items('activity').filter(a=>a.goal===g.id);const sc=g.score,plan=planning(),ok=st(g)==='approved';
+  const acts=items('activity').filter(a=>a.goal===g.id);const sc=g.score,live=g.end>=today(),ok=st(g)==='approved';
   const inds=(g.indicators||[]).filter(x=>x.name);
-  const prim=plan&&st(g)!=='rejected'?`<button class="sm" data-act="form" data-f="goal" data-parent="${g.id}">+ ${t('Sub-goal')}</button><button class="sm" data-act="form" data-f="activity" data-goal="${g.id}">+ ${t('Activity')}</button>`:'';
+  const prim=live&&st(g)!=='rejected'?`<button class="sm" data-act="form" data-f="goal" data-parent="${g.id}">+ ${t('Sub-goal')}</button><button class="sm" data-act="form" data-f="activity" data-goal="${g.id}">+ ${t('Activity')}</button>`:'';
   const more=isAdmin()&&ok?`<button data-act="form" data-f="score" data-id="${g.id}">${t('Review score')}</button>`:'';
-  return`<div class="item goal lvl${Math.min(depth,3)} ${st(g)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(g.title)}</b><div class="mut">${t('By')} ${fmtD(g.end)}${g.who?.length?' · '+g.who.map(nm).map(esc).join(', '):''}${g.scope==='personal'&&isAdmin()?' · '+t('personal')+' · '+esc(nm(g.owner)):''}</div></div>${!ok?chip(st(g)):''}</div>
+  return`<div class="item goal lvl${Math.min(depth,3)} ${st(g)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(g.title)}</b><div class="mut">${t('By')} ${fmtD(g.end)}${g.rep?' · '+esc(schedTxt(g)):''}${g.who?.length?' · '+g.who.map(nm).map(esc).join(', '):''}${g.scope==='personal'&&isAdmin()?' · '+t('personal')+' · '+esc(nm(g.owner)):''}</div></div>${!ok?chip(st(g)):''}</div>
   ${g.desc?`<div class="mut">${esc(g.desc)}</div>`:''}
   ${inds.length?`<div class="mut">${t('Measured by')}: ${inds.map(x=>esc(x.name)+(x.type==='number'&&x.target?' ('+esc(x.target)+' '+esc(x.unit||'')+')':'')).join('; ')}</div>`:''}
-  ${ok&&(!plan||p)?`${bar(p)}<div class="mut">${t('Progress')}: ${p}%${sc?` · ${t('Review score')}: ${sc.pct}%`:''}</div>`:''}
+  ${ok?`${bar(p)}<div class="mut">${t('Progress')}: ${p}%${sc?` · ${t('Review score')}: ${sc.pct}%`:''}</div>`:''}
   ${g.hnote?`<div class="mut">${t('Head’s note')}: ${esc(g.hnote)}</div>`:''}
   ${itemActs(g,prim,more)}
   ${acts.length?`<div class="acts-list">${acts.map(actRow).join('')}</div>`:''}
   ${kids.length?`<div class="kids">${kids.map(k=>goalCard(k,depth+1)).join('')}</div>`:''}</div>`}
 function vGoals(){
-  const R=range('month',month);
-  const gs=items('goal').filter(g=>inter(gRange(g),R)&&scopeMatch(g));
-  const ids=new Set(gs.map(g=>g.id));
-  const roots=gs.filter(g=>!g.parent||!ids.has(g.parent)).sort((a,b)=>a.start.localeCompare(b.start));
-  const plan=planning();
-  return`<div class="sec">${phaseBanner()}</div>
-  <div class="sec row sp"><h2>${t('Goals')}</h2><div class="row">${scopeSeg()}${ui.scope==='personal'&&isAdmin()?`<select class="inline" data-act-change="pwho" aria-label="${t('Whose goals')}">${members().map(mm=>opt(mm.id,mm.name,mm.id===pwho())).join('')}</select>`:''}</div></div>
-  <div class="sec row">${plan?`<button class="pri" data-act="form" data-f="goal">${addLbl('Add goal','Suggest a goal')}</button>`:`<button class="pri" data-act="form" data-f="log">${t('Record activity')}</button>`}</div>
-  <div class="sec list">${roots.length?roots.map(g=>goalCard(g)).join(''):empty(plan?t('No goals yet. Add a goal, then add its sub-goals and activities.'):t('No goals for this month.'))}</div>`;
+  const gs=items('goal').filter(g=>scopeMatch(g)),ids=new Set(gs.map(g=>g.id)),td=today();
+  const roots=gs.filter(g=>!g.parent||!ids.has(g.parent));
+  const cur=roots.filter(g=>g.end>=td).sort((a,b)=>a.end.localeCompare(b.end)),past=roots.filter(g=>g.end<td).sort((a,b)=>b.end.localeCompare(a.end));
+  return`<div class="sec row sp"><h2>${t('Goals')}</h2><div class="row">${scopeSeg()}${ui.scope==='personal'&&isAdmin()?`<select class="inline" data-act-change="pwho" aria-label="${t('Whose goals')}">${members().map(mm=>opt(mm.id,mm.name,mm.id===pwho())).join('')}</select>`:''}</div></div>
+  <p class="sec mut">${t('Goals follow their own deadlines, not the monthly budget phases.')}</p>
+  <div class="sec row"><button class="pri" data-act="form" data-f="goal">${addLbl('Add goal','Suggest a goal')}</button><button data-act="form" data-f="log">${t('Record activity')}</button></div>
+  <div class="sec list">${cur.length?cur.map(g=>goalCard(g)).join(''):empty(t('No goals yet. Add a goal, then add its sub-goals and activities.'))}</div>
+  ${past.length?`<details class="sec"><summary>${t('Past goals')} (${past.length})</summary><div class="list" style="margin-top:10px">${past.map(g=>goalCard(g)).join('')}</div></details>`:''}`;
 }
 
 /* ================= ACHIEVEMENTS ================= */
@@ -888,25 +945,35 @@ function newItem(i,kind,f){const scope=f.get('scope')||i?.scope||'family',owner=
   const autoOK=isAdmin()||(scope==='personal'&&owner===actId&&(kind==='goal'||kind==='activity'));
   return{...(i||{}),kind,id:i?.id||uid(),by:i?.by||actId,ts:i?.ts||Date.now(),status:i?.status&&i.status!=='rejected'?i.status:(autoOK?'approved':'pending'),aud:i?.aud||'all',scope,owner}}
 const FORMS={
- budget:{t:(i,o={})=>{const g=i?.group||o.g,inc=(i?.dir||o.dir)==='in';return i?(g==='giving'?t('Edit contribution'):inc?t('Edit income'):t('Edit spending')):(g==='giving'?addLbl('Plan a contribution','Suggest a contribution'):inc?addLbl('Add income','Suggest income'):addLbl('Add spending','Suggest spending'))},
-  h:(i,o={})=>{const g=i?.group||o.g||'general',dir=i?.dir||(o.dir==='in'?'in':'out'),inc=dir==='in',giv=g==='giving';
-   const v=i||{dir,month,group:g,cat:giv?'Tithe':inc?'Salary':'Food & groceries',scope:ui.scope==='personal'&&!giv?'personal':'family',owner:ui.scope==='personal'?pwho():''};
-   const cats=giv?GIVC:inc?INC:OUTC.map(x=>x[0]);const pri=v.pri||PRI[v.cat]||'Want';
-   return`<input type="hidden" name="group" value="${g}"><input type="hidden" name="dir" value="${dir}">
+ budget:{t:(i,o={})=>{const g=i?.group||o.g,inc=(i?.dir||o.dir)==='in',sv=i?isSav(i):!!o.sv;return i?(g==='giving'?t('Edit contribution'):inc?t('Edit income'):sv?t('Edit saving'):t('Edit spending')):(g==='giving'?addLbl('Plan a contribution','Suggest a contribution'):inc?addLbl('Add income','Suggest income'):sv?addLbl('Add saving','Suggest saving'):addLbl('Add spending','Suggest spending'))},
+  h:(i,o={})=>{const g=i?.group||o.g||'general',dir=i?.dir||(o.dir==='in'?'in':'out'),inc=dir==='in',giv=g==='giving',sv=i?isSav(i):!!o.sv&&!inc&&!giv;
+   const v=i||{dir,month,group:g,cat:giv?'Tithe':inc?'Salary':sv?'Savings':'Food & groceries',scope:ui.scope==='personal'&&!giv?'personal':'family',owner:ui.scope==='personal'?pwho():''};
+   const cats=giv?GIVC:inc?INC:sv?SAVC:SPENDC;const pri=v.pri&&v.pri!=='Saving'?v.pri:(PRI[v.cat]==='Need'?'Need':'Want');
+   const planM=phase(v.month)==='planning',later=laterMonths(v.month);
+   return`<input type="hidden" name="group" value="${g}"><input type="hidden" name="dir" value="${dir}"><input type="hidden" name="sv" value="${sv?1:''}">
   ${giv?`<label>${t('Whose contribution')}<select name="member">${memberOpts(v.member||actId,t('Whole family'))}</select></label>`:scopeSel(v.scope,v.owner)}
   ${otherSel(t('Category'),'cat',cats,v.cat,v.catOther)}
-  ${!inc&&!giv?`<label class="allowbox" ${v.cat===ALLOW?'':'hidden'}>${t('Which member receives it')}<select name="member">${memberOpts(v.member)}</select></label>`:''}
-  <div class="two"><label>${t('Amount')} (${cur()})<input type="number" name="amt" min="0" step="any" inputmode="decimal" required value="${v.amt??''}"></label><label>${t('Month')}<input type="month" name="month" value="${esc(v.month)}" required></label></div>
+  ${!inc&&!giv&&!sv?`<label class="allowbox" ${v.cat===ALLOW?'':'hidden'}>${t('Which member receives it')}<select name="member">${memberOpts(v.member)}</select></label>`:''}
+  <div class="two"><label>${t('Amount for the month')} (${cur()})<input type="number" name="amt" min="0" step="any" inputmode="decimal" required value="${v.amt??''}"></label><label>${t('Month')}<input type="month" name="month" value="${esc(v.month)}" required ${i?'readonly':''}></label></div>
   ${inc?`<label>${t('Who earns it')}<select name="earner">${memberOpts(v.earner,t('The family (joint)'))}</select></label>`
-   :giv?'':`<div class="two"><label>${t('Type')}<select name="pri" id="bPri">${TYPES.map(([k,l])=>opt(k,t(l),k===pri)).join('')}</select></label><label>${t('Who pays')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label></div>`}
-  <label>${t('Description (optional)')}<input name="desc" maxlength="80" value="${esc(v.desc)}"></label>`},
-  save:async(f,i)=>{const dir=f.get('dir'),g=f.get('group');
-   const o={...newItem(i,'budget',f),group:g,dir,month:f.get('month'),cat:f.get('cat'),catOther:f.get('cat_o')?.trim()||'',desc:(f.get('desc')||'').trim(),amt:+f.get('amt'),pri:dir==='in'||g==='giving'?'':(f.get('pri')||''),payer:f.get('payer')||'',earner:f.get('earner')||'',member:f.get('member')||'',resp:''};
+   :giv?'':sv?`<label>${t('Who saves')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label>`
+   :`<div class="two"><label>${t('Type')}<select name="pri" id="bPri">${[['Need','Need'],['Want','Want']].map(([k,l])=>opt(k,t(l),k===pri)).join('')}</select></label><label>${t('Who pays')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label></div>`}
+  <label>${t('Description (optional)')}<input name="desc" maxlength="80" value="${esc(v.desc)}"></label>
+  ${planM&&later.length?(!i?`<label class="chk"><input type="checkbox" name="rpt" value="1"> ${t('Repeat every month until')} ${monLabel(later.at(-1))}</label>`
+   :i.series?`<label class="chk"><input type="checkbox" name="later" value="1" checked> ${t('Also change the later months')} (${monLabel(later[0])} – ${monLabel(later.at(-1))})</label>`:''):''}`},
+  save:async(f,i)=>{const dir=f.get('dir'),g=f.get('group'),sv=f.get('sv')==='1';
+   const o={...newItem(i,'budget',f),group:g,dir,month:i?.month||f.get('month'),cat:f.get('cat'),catOther:f.get('cat_o')?.trim()||'',desc:(f.get('desc')||'').trim(),amt:+f.get('amt'),pri:dir==='in'||g==='giving'?'':sv?'Saving':(f.get('pri')||''),payer:f.get('payer')||'',earner:f.get('earner')||'',member:f.get('member')||'',resp:''};
    if(g==='giving'){o.scope='family';o.owner=''}
    if(dir!=='in'&&g!=='giving'&&o.cat!==ALLOW)o.member='';
    if(o.cat===ALLOW){if(!o.member)throw new Error(t('Choose the member who receives the allowance.'));o.scope='family';o.owner=''}
    if(isOther(o.cat)&&!o.catOther)throw new Error(t('Please describe the “Other” category.'));
-   if(!isAdmin()&&i&&i.status==='approved')o.status='pending';await put('items',o.id,o)}},
+   if(!isAdmin()&&i&&i.status==='approved')o.status='pending';
+   const planM=phase(o.month)==='planning';
+   if(!i&&planM&&f.get('rpt')==='1'){o.series=uid();await put('items',o.id,o);for(const m of laterMonths(o.month)){const nid=uid();await put('items',nid,{...o,id:nid,month:m,ts:Date.now()}).catch(()=>{})}toast(t('Added to every month until December'));return}
+   await put('items',o.id,o);
+   if(i?.series&&planM&&f.get('later')==='1'){const keep=['kind','id','by','ts','month','series','status','readers','hnote','score'];
+     for(const x of Object.values(D.items).filter(x=>x.series===i.series&&x.month>o.month&&x.id!==o.id)){if(!isAdmin()&&x.by!==actId&&!(x.scope==='personal'&&x.owner===actId))continue;
+       const n={...x};for(const k in o)if(!keep.includes(k))n[k]=o[k];if(!isAdmin()&&x.status==='approved')n.status='pending';await put('items',x.id,n).catch(()=>{})}}}},
  fund:{t:()=>t('Funding of a personal budget'),h:()=>{const who=pwho();const al=Object.values(D.items).find(x=>x.kind==='budget'&&x.month===month&&x.cat===ALLOW&&x.member===who&&x.scope!=='personal');
    const own=Object.values(D.items).find(x=>x.kind==='budget'&&x.month===month&&x.scope==='personal'&&x.owner===who&&x.dir==='in'&&x.fund);
    return`<p class="mut">${t('Say where this personal budget gets its money: part from the family budget, part from the member’s own efforts.')}</p>
@@ -932,26 +999,23 @@ const FORMS={
   <label>${t('What exactly is to be achieved? (optional)')}<textarea name="desc" maxlength="500">${esc(v.desc)}</textarea></label>
   <label>${t('How will you know it is achieved?')}</label><div id="inds">${(v.indicators||[]).concat(v.indicators?.length?[]:[{}]).map((x,k)=>indRow(x,k)).join('')}</div>
   <button type="button" class="sm" data-act="addind">+ ${t('Add indicator')}</button>
-  <label>${t('Who is responsible')}</label>${checks('who',members().map(m=>[m.id,m.name+(m.inactive?' ('+t('inactive')+')':'')]),v.who||[])}`},
+  <label>${t('Who is responsible')}</label>${checks('who',members().map(m=>[m.id,m.name+(m.inactive?' ('+t('inactive')+')':'')]),v.who||[])}
+  ${schedFields(v,'goal')}`},
   save:async(f,i)=>{const names=f.getAll('ind_name'),types=f.getAll('ind_type'),targets=f.getAll('ind_target'),units=f.getAll('ind_unit'),ids=f.getAll('ind_id');
    const indicators=names.map((n,k)=>({id:ids[k]||uid(),name:n.trim(),type:types[k],target:types[k]==='number'?+targets[k]||0:'',unit:units[k]||''})).filter(x=>x.name);
-   const o={...newItem(i,'goal',f),title:f.get('title').trim(),desc:f.get('desc').trim(),level:i?.level||'',parent:f.get('parent')||'',start:f.get('start'),end:f.get('end'),indicators,who:f.getAll('who')};
+   const o={...newItem(i,'goal',f),title:f.get('title').trim(),desc:f.get('desc').trim(),level:i?.level||'',parent:f.get('parent')||'',start:f.get('start'),end:f.get('end'),indicators,who:f.getAll('who'),...readSched(f,'goal')};
    if(o.end<o.start)throw new Error(t('The deadline is before the start date.'));
    const p=D.items[o.parent];if(p&&(o.end>p.end||o.start<p.start))throw new Error(t('A sub-goal must fit within its main goal’s dates')+' ('+fmtD(p.start)+' – '+fmtD(p.end)+').');
    if(!isAdmin()&&i&&i.status==='approved'&&o.scope!=='personal')o.status='pending';await put('items',o.id,o)}},
- activity:{t:i=>i?t('Edit activity'):addLbl('Add activity','Suggest an activity'),h:(i,o={})=>{const gid=i?.goal||o.goal||'';const g=D.items[gid];const v=i||{goal:gid,type:'tick',freq:'daily',start:maxS(g?.start||today(),today()),end:g?.end||periodEnd('month',today()),resp:[actId],days:[],dates:[]};return`
+ activity:{t:i=>i?t('Edit activity'):addLbl('Add activity','Suggest an activity'),h:(i,o={})=>{const gid=i?.goal||o.goal||'';const g=D.items[gid];const v=i||{goal:gid,type:'tick',freq:'once',start:maxS(g?.start||today(),today()),end:g?.end||periodEnd('month',today()),resp:[actId],days:[],dates:[],months:[],time:'08:00',rem:['1d','12h','1h']};return`
   <label>${t('Goal')}<select name="goal" id="aGoal" required>${opt('',t('Choose a goal'))}${goalOpts(v.goal)}</select></label>
   <label>${t('Activity')}<input name="title" required maxlength="120" value="${esc(v.title)}" placeholder="${t('e.g. Water the vegetables')}"></label>
   <div class="two"><label>${t('How it is recorded')}<select name="type">${opt('tick',t('Tick (done / not done)'),v.type==='tick')}${opt('number',t('Number'),v.type==='number')}${opt('text',t('Written statement'),v.type==='text')}</select></label><label>${t('Unit for numbers')}<input name="unit" maxlength="20" value="${esc(v.unit)}" placeholder="${t('e.g. litres, pages')}"></label></div>
   <label>${t('Counts towards indicator')}<select name="ind">${opt('',t('None'))}${(g?.indicators||[]).filter(x=>x.name).map(x=>opt(x.id,x.name,x.id===v.ind)).join('')}</select></label>
-  <label>${t('How often must it be recorded?')}<select name="freq" id="aFreq">${FREQS.map(([k,l])=>opt(k,t(l),k===v.freq)).join('')}</select></label>
-  <div class="fbox" data-f="weekly weekdays" ${/week/.test(v.freq)?'':'hidden'}><label>${t('Day(s) of the week')}</label>${checks('days',DOWS.map((d,k)=>[k,t(d)]),(v.days||[]).map(String))}</div>
-  <label class="fbox" data-f="monthly monthdates" ${/month/.test(v.freq)?'':'hidden'}>${t('Date(s) of the month, separated by commas')}<input name="dates" value="${esc((v.dates||[]).join(', '))}" placeholder="1, 15"></label>
-  <div class="two"><label>${t('From')}<input type="date" name="start" required value="${esc(v.start)}"></label><label>${t('Until')}<input type="date" name="end" required value="${esc(v.end)}"></label></div>
+  ${schedFields(v,'activity')}
   <label>${t('Who is responsible')}</label>${checks('resp',members().map(m=>[m.id,m.name+(m.inactive?' ('+t('inactive')+')':'')]),v.resp||[])}`},
   save:async(f,i)=>{const g=D.items[f.get('goal')];if(!g)throw new Error(t('Choose a goal.'));
-   const o={...newItem(i,'activity',{get:k=>k==='scope'?g.scope:k==='owner'?g.owner:null}),goal:g.id,title:f.get('title').trim(),type:f.get('type'),unit:f.get('unit').trim(),ind:f.get('ind'),freq:f.get('freq'),days:f.getAll('days').map(Number),dates:String(f.get('dates')||'').split(/[,\s]+/).map(Number).filter(n=>n>=1&&n<=31),start:f.get('start'),end:f.get('end'),resp:f.getAll('resp')};
-   if(/week/.test(o.freq)&&!o.days.length)throw new Error(t('Choose the day(s) of the week.'));if(/month/.test(o.freq)&&!o.dates.length)throw new Error(t('Write the date(s) of the month.'));
+   const o={...newItem(i,'activity',{get:k=>k==='scope'?g.scope:k==='owner'?g.owner:null}),goal:g.id,title:f.get('title').trim(),type:f.get('type'),unit:f.get('unit').trim(),ind:f.get('ind'),...readSched(f,'activity'),resp:f.getAll('resp')};
    if(o.end<o.start)throw new Error(t('The end date is before the start date.'));if(o.end>g.end)o.end=g.end;
    if(!isAdmin()&&i&&i.status==='approved'&&o.scope!=='personal')o.status='pending';await put('items',o.id,o)}},
  meal:{t:i=>i?t('Edit meal suggestion'):t('Suggest a meal'),h:i=>{const v=i||{per:'day',slot:'Dinner',dow:''};const anchor=v.key?range(v.per,v.key)[0]:(today().slice(0,7)===month?today():month+'-01');return`
@@ -962,20 +1026,23 @@ const FORMS={
   <label>${t('Notes for the cook')}<textarea name="note" maxlength="300">${esc(v.note)}</textarea></label>`},
   save:async(f,i)=>{const per=f.get('per');const o={...newItem(i,'meal',f),scope:'family',owner:'',per,key:keyOf(per,f.get('anchor')),slot:f.get('slot'),slotOther:f.get('slot_o')?.trim()||'',dow:per==='day'?'':f.get('dow'),dish:f.get('dish').trim(),note:f.get('note').trim()};
    if(o.slot==='Other'&&!o.slotOther)throw new Error(t('Please describe the “Other” meal.'));await put('items',o.id,o)}},
- spend:{t:(i,o={})=>o.dir==='in'?t('Record income'):o.g==='giving'?t('Record a contribution'):t('Record spending'),h:(i,o={})=>{const giving=o.g==='giving',inc=o.dir==='in';const d=today().slice(0,7)===month?today():month+'-01';
-   const ls=items('budget').filter(l=>l.month===month&&st(l)==='approved'&&(inc?l.dir==='in':l.dir!=='in')&&(giving?l.group==='giving':(l.group||'general')!=='giving')&&(l.scope!=='personal'||l.owner===actId||isAdmin()));return`
+ spend:{t:(i,o={})=>o.dir==='in'?t('Record income'):o.g==='giving'?t('Record a contribution'):o.sv?t('Record saving'):t('Record spending'),h:(i,o={})=>{const giving=o.g==='giving',inc=o.dir==='in',sv=!!o.sv&&!inc&&!giving;const nowT=new Date().toTimeString().slice(0,5);const d=today().slice(0,7)===month?today():month+'-01';
+   const ls=items('budget').filter(l=>l.month===month&&st(l)==='approved'&&(inc?l.dir==='in':l.dir!=='in')&&(giving?l.group==='giving':(l.group||'general')!=='giving')&&(inc||giving||isSav(l)===sv)&&(l.scope!=='personal'||l.owner===actId||isAdmin()));return`
   <input type="hidden" name="dir" value="${inc?'in':'out'}">
-  <label>${inc?t('Income item'):giving?t('Contribution'):t('Budget item')}<select name="line" data-toggle-line="1">${ls.map(l=>opt(l.id,itemTitle(l)+(l.member?' · '+nm(l.member):'')+(l.scope==='personal'?' · '+nm(l.owner):'')+(inc?'':' · '+t('left')+' '+money(l.amt-lineSpent(l))))).join('')}${opt('',t('Not in the plan'))}</select></label>
-  <div class="two"><label>${t('Amount')} (${cur()})<input type="number" name="amt" min="0" step="any" inputmode="decimal" required></label><label>${t('Date')}<input type="date" name="date" required value="${d}"></label></div>
-  ${isAdmin()?`<label>${inc?t('Who earned it'):t('Who paid')}<select name="for">${memberOpts(actId)}</select></label>`:''}
-  <div class="unplanned" ${ls.length?'hidden':''}>${otherSel(t('Category'),'cat',giving?GIVC:inc?INC:OUTC.map(x=>x[0]),giving?'Offering':inc?'Other income':'Food & groceries','')}
+  <input type="hidden" name="sv" value="${sv?1:''}">
+  <label>${inc?t('Income item'):giving?t('Contribution'):sv?t('Saving item'):t('Budget item')}<select name="line" data-toggle-line="1">${ls.map(l=>opt(l.id,itemTitle(l)+(l.member?' · '+nm(l.member):'')+(l.scope==='personal'?' · '+nm(l.owner):'')+(inc?'':' · '+t('left')+' '+money(l.amt-lineSpent(l))))).join('')}${opt('',t('Not in the plan'))}</select></label>
+  <label>${inc?t('Details (optional)'):t('What exactly? (e.g. electricity, cooking gas)')}<input name="what" maxlength="80"></label>
+  <label>${t('Amount')} (${cur()})<input type="number" name="amt" min="0" step="any" inputmode="decimal" required></label>
+  <div class="two"><label>${t('Date')}<input type="date" name="date" required value="${d}"></label><label>${t('Time')}<input type="time" name="time" value="${nowT}"></label></div>
+  ${isAdmin()?`<label>${inc?t('Who earned it'):sv?t('Who saved'):t('Who paid')}<select name="for">${memberOpts(actId)}</select></label>`:''}
+  <div class="unplanned" ${ls.length?'hidden':''}>${otherSel(t('Category'),'cat',giving?GIVC:inc?INC:sv?SAVC:SPENDC,giving?'Offering':inc?'Other income':sv?'Savings':'Food & groceries','')}
   <label>${t('Family or personal?')}<select name="personal">${opt('0',t('Family'))}${opt('1',t('Personal'))}</select></label>
   ${inc?'':`<label>${t('Why was this not in the plan?')}<input name="reason" maxlength="200"></label>`}</div>
   <label>${t('Note (optional)')}<input name="note" maxlength="120"></label>
   ${inc?'':`<p class="mut">${t('Spending above what is left in the budget, or outside the plan, waits for the heads’ approval.')}</p>`}`},
   check:f=>{if(f.get('dir')!=='in'&&!f.get('line')&&!String(f.get('reason')||'').trim())return t('Please write why this spending was not in the plan.');if(!f.get('line')&&isOther(f.get('cat'))&&!f.get('cat_o')?.trim())return t('Please describe the “Other” category.')},
   save:async f=>{const line=f.get('line'),l=D.items[line],amt=+f.get('amt'),dir=f.get('dir');
-   const o={id:uid(),by:actId,for:f.get('for')||actId,ts:Date.now(),dir,date:f.get('date'),amt,line,cat:l?l.cat:f.get('cat'),catOther:l?l.catOther||'':(f.get('cat_o')||'').trim(),personal:l?l.scope==='personal':f.get('personal')==='1',followed:!!line,reason:String(f.get('reason')||'').trim(),note:f.get('note').trim()};
+   const o={id:uid(),by:actId,for:f.get('for')||actId,ts:Date.now(),dir,date:f.get('date'),time:f.get('time')||'',what:(f.get('what')||'').trim(),amt,line,cat:l?l.cat:f.get('cat'),catOther:l?l.catOther||'':(f.get('cat_o')||'').trim(),personal:l?l.scope==='personal':f.get('personal')==='1',followed:!!line,reason:String(f.get('reason')||'').trim(),note:f.get('note').trim()};
    o.status='ok';if(dir!=='in'&&!isAdmin()){if(!l)o.status='pending';else if(amt>l.amt-lineSpent(l)){o.status='pending';o.over=amt-(l.amt-lineSpent(l))}}
    await put('spend',o.id,o);if(o.status==='pending')toast(t('Sent to the heads for approval.'))}},
  log:{t:()=>t('Record activity'),h:id=>{const a=D.items[id];const opts=items('activity').filter(x=>st(x)==='approved'&&(isAdmin()||(x.resp||[]).includes(actId)||effResp(x,today()).includes(actId)));
@@ -1169,9 +1236,10 @@ document.addEventListener('click',async e=>{
   case'lockforgot':lockMode='forgot';render();break;
   case'lockback':lockMode=keys[lockFid]?'enter':'set';render();break;
   case'pwreset':await sendPasswordResetEmail(auth,user.email);closeForm();toast(t('Check your email for a password change link.'));break;
-  case'form':openForm(b.dataset.f,b.dataset.f==='cook'?(b.dataset.d||null):id||null,{g:b.dataset.g,dir:b.dataset.dir,parent:b.dataset.parent,goal:b.dataset.goal,cat:b.dataset.cat});break;
+  case'form':openForm(b.dataset.f,b.dataset.f==='cook'?(b.dataset.d||null):id||null,{g:b.dataset.g,dir:b.dataset.dir,sv:b.dataset.sv,parent:b.dataset.parent,goal:b.dataset.goal,cat:b.dataset.cat});break;
   case'edit':openForm(D.items[id].kind,id);break;
-  case'approve':{const i={...D.items[id],status:'approved',hnote:''};await put('items',id,i);D.items[id]=i;toast(t('Approved'));break}
+  case'approve':{const i={...D.items[id],status:'approved',hnote:''};await put('items',id,i);D.items[id]=i;if(i.series)for(const x of Object.values(D.items).filter(x=>x.series===i.series&&x.id!==id&&x.status==='pending'))await put('items',x.id,{...x,status:'approved',hnote:''});toast(t('Approved'));break}
+  case'delseries':{const i=D.items[id];confirmDo(t('Delete this and the later months?'),monLabel(i.month)+' – '+monLabel(laterMonths(i.month).at(-1)||i.month),async()=>{for(const x of Object.values(D.items).filter(x=>x.series===i.series&&x.month>=i.month))await del('items',x.id).catch(()=>{})},t('Delete'));break}
   case'reject':openForm('reject',id);break;
   case'aud':openForm('aud',id);break;
   case'spendok':{const s={...D.spend[id],status:'ok',approvedBy:actId};await put('spend',id,s);if(s.stock)await moveStock(s.stock.item,s.stock.qty,s.stock.unit,s.stock.reason||'bought',s.stock.note??s.note);toast(t('Approved'));break}
@@ -1217,6 +1285,7 @@ document.addEventListener('change',e=>{
   if(el.dataset.toggleInactive){f.querySelector('.actbox').hidden=el.value==='1'}
   if(el.dataset.toggleCat){f.querySelectorAll('.catbox').forEach(b=>b.hidden=!b.dataset.cats.split(' ').includes(el.value));const sr=f.querySelector('[name=src]');if(sr){const v=sr.value;sr.innerHTML=srcOpts(el.value,v==='insurance'&&el.value!=='medicine'?'found':v);syncSrc()}}
   if(el.name==='src')syncSrc();
+  if(el.id==='repBox'){f.querySelectorAll('.repbox').forEach(b=>b.hidden=!el.checked);f.querySelectorAll('.oncebox').forEach(b=>b.hidden=el.checked)}
   if(el.id==='aFreq'){f.querySelectorAll('.fbox').forEach(b=>b.hidden=!b.dataset.f.split(' ').includes(el.value))}
   if(el.id==='rFreq'){f.querySelectorAll('.rbox').forEach(b=>b.hidden=!b.dataset.f.split(' ').includes(el.value))}
   if(el.id==='gLevel'||el.id==='gStart'){const lv=f.querySelector('#gLevel').value,s=f.querySelector('#gStart').value;if(s)f.querySelector('#gEnd').value=periodEnd(lv,s)}

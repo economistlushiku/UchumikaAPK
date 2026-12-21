@@ -26,6 +26,7 @@ jobs:
       - run: npm install
       - run: npm run build
       - run: npx cap add android
+      - run: node scripts/android-native.mjs
       - name: App icon
         run: npx @capacitor/assets generate --android --iconBackgroundColor "#000000" --splashBackgroundColor "#000000" --iconBackgroundColorDark "#000000" --splashBackgroundColorDark "#000000"
         continue-on-error: true

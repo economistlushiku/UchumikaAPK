@@ -177,3 +177,10 @@ select.inline{width:auto;min-height:38px}
 .chart.donut{display:grid;grid-template-columns:minmax(120px,180px) 1fr;gap:16px;align-items:center;border:0;padding:0}
 .chart.donut figcaption{flex-direction:column;margin:0}
 @media(max-width:520px){.chart.donut{grid-template-columns:1fr}.chart.donut svg{max-width:200px;margin:auto}}
+/* v2.7 repeat / schedule fields */
+.chk{display:inline-flex;align-items:center;gap:6px;margin:4px 12px 4px 0;font-weight:500;cursor:pointer}
+.chk input{width:18px;height:18px;margin:0;accent-color:var(--brand)}
+.repbox,.oncebox{border-left:3px solid var(--line,#d9d4c7);padding:4px 0 4px 12px;margin:6px 0 10px}
+.fbox{margin:6px 0}
+.fbox.dgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.fbox.dgrid .chk{margin:0;justify-content:center;border:1px solid var(--line,#d9d4c7);border-radius:6px;padding:5px 0;font-size:13px}
