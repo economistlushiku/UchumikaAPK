@@ -2,7 +2,7 @@
 // Firebase Authentication + Cloud Firestore, bundled for Android (Capacitor) and the web.
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendPasswordResetEmail, signOut, browserLocalPersistence, setPersistence, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
+  sendPasswordResetEmail, signOut, browserLocalPersistence, setPersistence, EmailAuthProvider, reauthenticateWithCredential, deleteUser } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, doc, collection, query, where,
   onSnapshot, setDoc as hset, updateDoc as hupd, deleteDoc as hdel, getDoc, getDocs, getDocFromCache, getDocsFromCache, writeBatch } from 'firebase/firestore';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -479,6 +479,22 @@ async function deleteFamily(){
   await hdel(doc(db,'families',fid));await hdel(doc(db,'users',user.uid,'keys',fid)).catch(()=>{});
   lsSet(keyKey(fid),null);lsSet('uch-cur-'+user.uid,null);lsSet('uch-as',null);closeForm();toast(t('The family has been deleted.'));await onUser(user)}
 
+async function deleteAccount(pw){
+  needNet();const u=auth.currentUser;if(!u)return;
+  await reauthenticateWithCredential(u,EmailAuthProvider.credential(u.email,pw));
+  const heads=[];
+  for(const f of fams){try{const d=await getDoc(doc(db,'families',f.fid));if(d.exists()&&d.data().headUid===u.uid)heads.push(d.data().name||f.name)}catch(e){}}
+  if(heads.length)throw new Error(t('You are the household head of')+' '+heads.join(', ')+'. '+t('Delete that family first (Settings › Delete family), then delete your account.'));
+  for(const f of fams){
+    await hupd(doc(db,'families',f.fid,'members',f.mid),{uid:'',pendingJoin:false}).catch(()=>{});
+    await hdel(doc(db,'users',u.uid,'keys',f.fid)).catch(()=>{});
+    await hdel(doc(db,'users',u.uid,'fams',f.fid)).catch(()=>{});
+    lsSet(keyKey(f.fid),null);lsSet(openKey(f.fid),null)}
+  for(const i of invs)await hdel(doc(db,'invites',i.id)).catch(()=>{});
+  await hdel(doc(db,'users',u.uid)).catch(()=>{});
+  lsSet('uch-cur-'+u.uid,null);lsSet('uch-as',null);stopSubs();closeForm();
+  await deleteUser(u);authView='signin';toast(t('Your account has been deleted.'))}
+
 /* ================= HOME ================= */
 function vHome(){
   const a=A(),d=today(),out=[];
@@ -946,13 +962,14 @@ const FORMS={
   ${headUser()&&actId===myMid?`<h3>${t('Assistant household head')}</h3><label>${t('Acts on your behalf in everything. Only you can change this.')}<select name="deputy">${opt('',t('None'))}${activeMembers().filter(m=>!m.head&&m.uid).map(m=>opt(m.id,m.name+' · '+posTxt(m),m.id===fam.deputyMid)).join('')}</select></label>`:''}`:''}
   ${headUser()&&actId===myMid?`<h3>${t('Delete family')}</h3><p class="mut">${t('Deletes this family: all members and their emails, plans, records, stock and the family chat. Everyone becomes free to join or create another family. This cannot be undone.')}</p><button type="button" class="sm danger" data-act="delfamily">${t('Delete family')}</button>`:''}
   <h3>${t('Your families')}</h3>${famListHtml()}${fams.length>1&&fid?`<div class="row" style="margin-top:8px"><button type="button" class="sm" data-act="fampw">${t('Change this family’s password')}</button></div>`:''}
-  <h3>${t('Account')}</h3><p class="mut">${esc(user?.email||'')}</p><div class="row"><button type="button" class="sm" data-act="pwreset">${t('Change password')}</button><button type="button" class="sm" data-act="signout">${t('Sign out')}</button></div>`},
+  <h3>${t('Account')}</h3><p class="mut">${esc(user?.email||'')}</p><div class="row"><button type="button" class="sm" data-act="pwreset">${t('Change password')}</button><button type="button" class="sm" data-act="signout">${t('Sign out')}</button><button type="button" class="sm danger" data-act="delacct">${t('Delete my account')}</button></div>`},
   save:async f=>{lang=f.get('lang');lsSet('uch-lang',lang);lsSet('uch-theme',f.get('theme')||'teal');lsSet('uch-mode',f.get('mode'));applyLook();
    if(isAdmin()&&fam){const upd={name:(f.get('family')||fam.name).trim(),currency:f.get('currency'),review:{freq:f.get('freq'),dow:f.get('dow'),dom:+f.get('dom')||28,qmonth:+f.get('qmonth')||1,time:f.get('time')||'19:00'},stockCats:String(f.get('stockCats')||'').split(',').map(x=>x.trim()).filter(Boolean)};
     if(headUser()&&actId===myMid&&f.has('deputy')){const dm=f.get('deputy');upd.deputyMid=dm;upd.deputyUid=dm?D.members[dm]?.uid||'':''}
     const depChanged=headUser()&&upd.deputyMid!==undefined&&upd.deputyMid!==fam.deputyMid;
     await updateDoc(doc(db,'families',fid),upd);Object.assign(fam,upd);if(depChanged)await recomputeAll();lsSet('uch-revkey',null);scheduleReviews()}
    render()}},
+ delacct:{t:()=>t('Delete my account'),h:()=>`<p>${t('This permanently deletes your Uchumika sign-in and removes you from all your families. Records you entered stay in each family’s history without your account. If you are the household head of a family, delete that family first.')}</p><label>${t('Your sign-in password')}<input type="password" name="pw" required autocomplete="current-password"></label>`,save:async f=>deleteAccount(f.get('pw')),ok:()=>t('Delete my account')},
  delfam:{t:()=>t('Delete family'),h:()=>`<p>${t('This permanently deletes the family')} <b>${esc(fam.name)}</b>: ${t('all members and their emails, budgets, goals, records, stock, reviews and the family chat. Each member’s sign-in stays, so they can join or create another family.')}</p><label>${t('Type the family name to confirm')}<input name="confirm" required autocomplete="off"></label>`,
   check:f=>String(f.get('confirm')).trim().toLowerCase()!==String(fam.name||'').trim().toLowerCase()?t('The name does not match.'):undefined,save:async()=>deleteFamily(),ok:()=>t('Delete family')},
  families:{t:()=>t('Your families'),noSave:true,h:()=>`<p class="mut">${t('One email can belong to several families. Each family keeps its own records and, when you have more than one, its own password.')}</p>`+famListHtml()},
@@ -1015,6 +1032,7 @@ document.addEventListener('click',async e=>{
   case'alerts':openForm('alerts');break;
   case'notify':await enableNotifications();if(curForm)closeForm();render();break;
   case'delfamily':closeForm();openForm('delfam');break;
+  case'delacct':closeForm();openForm('delacct');break;
   case'joinfam':b.disabled=true;try{await joinFamily(invs.find(i=>i.id===id))}finally{b.disabled=false}break;
   case'pickfam':await switchFamily(id);break;
   case'families':openForm('families');break;

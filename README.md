@@ -86,6 +86,8 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 - **Stock sources**: already at home, gift, bought, paid by someone outside the family, and (for medicines) insurance with an optional co-payment.
 - **Works offline**: every entry is saved on the device first, survives closing the app or switching the phone off, and syncs automatically when the internet returns. A banner shows when you are offline and how many changes are waiting.
 - **One email, several families**: a person can belong to several families and switch between them (⇄ button). Each family has its own family password, asked when that family has not been opened on the device for more than 24 hours. Forgot it? Confirm with your sign-in password and choose a new one.
+- **Delete my account** (any member, ⚙️ Settings › Account) — required by Google Play. Privacy policy: `www/privacy.html`; account deletion page: `www/delete-account.html`.
+- **Google Play bundle**: every build also produces `Uchumika-unsigned.aab`, which is signed with the upload key (kept outside this repository) before uploading to Play Console.
 - **Delete family** (household head, in ⚙️ Settings): removes the family, its member list and emails, plans, records, stock and family chat. Every member's sign-in stays and becomes free to join or create another family. A new head who adds an email that already has an Uchumika sign-in sends an invitation the person accepts after signing in.
 
 ## How the app works

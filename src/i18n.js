@@ -189,4 +189,10 @@ export const SW = {
   "Change this family’s password": "Badili nenosiri la familia hii",
   "Current family password": "Nenosiri la sasa la familia",
   "New family password (at least 6 characters)": "Nenosiri jipya la familia (angalau herufi 6)",
+  "Delete my account": "Futa akaunti yangu",
+  "This permanently deletes your Uchumika sign-in and removes you from all your families. Records you entered stay in each family’s history without your account. If you are the household head of a family, delete that family first.": "Hii inafuta kabisa akaunti yako ya Uchumika na kukuondoa katika familia zako zote. Kumbukumbu ulizoingiza zinabaki katika historia ya kila familia bila akaunti yako. Kama wewe ni mkuu wa kaya wa familia fulani, futa familia hiyo kwanza.",
+  "Your sign-in password": "Nenosiri lako la kuingia",
+  "You are the household head of": "Wewe ni mkuu wa kaya wa",
+  "Delete that family first (Settings › Delete family), then delete your account.": "Futa familia hiyo kwanza (Mipangilio › Futa familia), kisha ufute akaunti yako.",
+  "Your account has been deleted.": "Akaunti yako imefutwa.",
 };
