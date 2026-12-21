@@ -84,6 +84,11 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 - **Chat**: a family chat and private one-to-one chats (text and emoji only). Private chats are readable only by the two people in them.
 - **"Other"** in any list asks you to describe it.
 - **Stock sources**: already at home, gift, bought, paid by someone outside the family, and (for medicines) insurance with an optional co-payment.
+- **Version 2.6 — simpler and phase-based**: in the planning phase only Add / Suggest buttons show; in the execution phase only Record, Log and Ask buttons show. Secondary actions sit in a ⋯ menu.
+- **Income and spending are separate**, with more categories. Spending items have a type (need, want, saving) and who pays; income items have who earns.
+- **Personal budgets are funded** from the family budget (an allowance line in the family budget) and/or the member's own efforts (Budget › Personal › Funding).
+- **Goals have no levels**: set a goal with a deadline, then add sub-goals and activities under it.
+- **Reports** show charts (income and spending by month, where the money went) and **export CSV data** by day, month or year (Reports › Export data).
 - **Works offline**: every entry is saved on the device first, survives closing the app or switching the phone off, and syncs automatically when the internet returns. A banner shows when you are offline and how many changes are waiting.
 - **One email, several families**: a person can belong to several families and switch between them (⇄ button). Each family has its own family password, asked when that family has not been opened on the device for more than 24 hours. Forgot it? Confirm with your sign-in password and choose a new one.
 - **Delete my account** (any member, ⚙️ Settings › Account) — required by Google Play. Privacy policy: `www/privacy.html`; account deletion page: `www/delete-account.html`.

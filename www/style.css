@@ -1,5 +1,5 @@
 
-:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#0d1416);--card:light-dark(#fff,#142020);--ink:light-dark(#14161a,#e6eeed);--mut:light-dark(#5a6665,#93a3a1);--line:light-dark(#dde4e2,#263433);--teal:light-dark(#0b5d63,#5cc0c6);--band:#0b5d63;--soft:light-dark(#e3f0ef,#173032);--warn:light-dark(#b93a12,#ff8a5c);--warnbg:light-dark(#fbe9e2,#3a1f16);--ok:light-dark(#1d6f47,#6fd19c);--okbg:light-dark(#e2f3ea,#16301f);--amb:light-dark(#8a5a00,#f0c060)}
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#0d1416);--card:light-dark(#fff,#142020);--ink:light-dark(#14161a,#e6eeed);--mut:light-dark(#5a6665,#93a3a1);--line:light-dark(#dde4e2,#263433);--teal:light-dark(#0b5d63,#5cc0c6);--band:#0b5d63;--soft:light-dark(#e3f0ef,#173032);--warn:light-dark(#b93a12,#ff8a5c);--warnbg:light-dark(#fbe9e2,#3a1f16);--ok:light-dark(#1d6f47,#6fd19c);--okbg:light-dark(#e2f3ea,#16301f);--amb:light-dark(#b7791f,#f0c060);--plum:light-dark(#6b4c9a,#b9a3e0)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -140,3 +140,40 @@ button.danger{background:var(--warn);color:#fff;border:0}
 #netbar:empty{display:none}
 .netbar{margin:8px auto 0;max-width:1100px;padding:8px 14px;border-radius:10px;font-size:14px;background:var(--soft);color:var(--ink,inherit)}
 .netbar.off{background:light-dark(#fff4d6,#3a3010);color:light-dark(#6b4e00,#f5dd9c)}
+
+/* ---- 2.6 classic, calmer look ---- */
+body{background:light-dark(#f7f7f5,#0d1416)}
+h2{font-family:Georgia,"Times New Roman",serif;font-weight:600;font-size:26px;letter-spacing:-.2px}
+h3{font-size:16px;font-weight:600;text-transform:none}
+.card,.item,.fig{border-radius:10px;box-shadow:none}
+.fig{border-top:3px solid var(--teal)}
+.fig b{font-size:clamp(18px,3.2vw,24px)}
+button{border-radius:8px}
+button.pri{box-shadow:0 1px 0 #0001}
+nav a{border-radius:0;border-bottom:3px solid transparent;padding:10px 12px}
+nav a[aria-current=page]{background:none;color:#fff;border-bottom-color:#e8ba48}
+.banner{border-radius:10px;border-left:4px solid var(--teal)}
+.banner.exec{border-left-color:var(--ok)}
+.item .acts{gap:6px;margin-top:2px}
+button.more{min-width:40px;font-size:18px;line-height:1;letter-spacing:1px}
+.menu{display:grid;gap:8px}
+.menu button{width:100%;text-align:left;justify-content:flex-start;min-height:46px}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 16px;margin-top:10px;font-size:15px}
+.kv b{font-variant-numeric:tabular-nums;text-align:right}
+.kv span:nth-last-child(2),.kv b:last-child{border-top:1px solid var(--line);padding-top:6px;font-weight:700}
+.grp+.grp{margin-top:16px}
+.grph{display:flex;justify-content:space-between;align-items:baseline;padding:0 2px 6px;border-bottom:1px solid var(--line);margin-bottom:10px;font-weight:600;color:var(--mut);text-transform:uppercase;font-size:12.5px;letter-spacing:.6px}
+.grph b{color:var(--ink);font-size:14px;letter-spacing:0}
+select.inline{width:auto;min-height:38px}
+.chart{margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.chart svg{width:100%;height:auto;display:block}
+.chart .gl{stroke:var(--line);stroke-width:1}
+.chart .ax{fill:var(--mut);font:12.5px Inter,system-ui,sans-serif}
+.chart .dv{fill:var(--ink);font:600 18px "Inter Tight",Inter,sans-serif}
+.chart .ln{fill:none;stroke-width:2;stroke-dasharray:4 3}
+.chart figcaption{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:13px;color:var(--mut)}
+.chart figcaption i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.chart figcaption i.lnk{height:3px;width:14px;vertical-align:3px}
+.chart.donut{display:grid;grid-template-columns:minmax(120px,180px) 1fr;gap:16px;align-items:center;border:0;padding:0}
+.chart.donut figcaption{flex-direction:column;margin:0}
+@media(max-width:520px){.chart.donut{grid-template-columns:1fr}.chart.donut svg{max-width:200px;margin:auto}}
