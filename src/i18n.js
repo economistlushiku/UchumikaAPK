@@ -376,4 +376,5 @@ export const SW = {
   "1 day before": "Siku 1 kabla",
   "12 hours before": "Saa 12 kabla",
   "1 hour before": "Saa 1 kabla",
+  "Turn on alerts": "Washa arifa",
 };

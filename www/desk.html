@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uchumika · Next activities</title><link rel="icon" href="icons/icon-192.png">
+<style>
+html,body{margin:0;height:100%;background:#0b5d63;color:#fff;font:14px "Segoe UI",system-ui,sans-serif;user-select:none;overflow:hidden}
+.w{padding:12px 14px;display:flex;flex-direction:column;height:100%;box-sizing:border-box}
+h1{margin:0 0 6px;font-size:13px;color:#e8ba48;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r{padding:6px 0;border-top:1px solid #ffffff26}.r:first-of-type{border-top:0}
+b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+span,.e{color:#cfe3e3;font-size:12.5px}
+.f{margin-top:auto;display:flex;gap:6px;padding-top:6px}
+button{font:inherit;font-size:12.5px;border:0;border-radius:8px;padding:5px 10px;background:#e8ba48;color:#1d2b2c;cursor:pointer}
+button.s{background:#ffffff22;color:#fff}
+</style></head>
+<body><div class="w"><h1 id="t">Next activities</h1><div id="l"></div>
+<div class="f"><button id="open">Open Uchumika</button><button id="al" class="s" hidden>Turn on alerts</button></div></div>
+<script>
+const $=s=>document.querySelector(s),esc=x=>String(x||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function data(){try{return JSON.parse(localStorage.getItem('uch-desk')||'null')}catch(e){return null}}
+function draw(){const d=data(),L=(d&&d.labels)||{},now=Date.now();
+  document.documentElement.lang=d&&d.lang||'en';
+  $('#t').textContent=(L.title||'Next activities')+(L.family?' · '+L.family:'');
+  $('#open').textContent=L.open||'Open Uchumika';$('#al').textContent=L.alerts||'Turn on alerts';
+  if(!d){$('#l').innerHTML='<div class="e">'+esc('Open Uchumika and sign in to see your next activities here.')+'</div>';return}
+  const rows=(d.next||[]).filter(r=>!r.at||r.at>now-36e5).slice(0,3);
+  $('#l').innerHTML=rows.length?rows.map(r=>'<div class="r"><b>'+esc(r.title)+'</b><span>'+esc(r.when)+'</span></div>').join(''):'<div class="e">'+esc(L.empty||'Nothing coming up')+'</div>';
+  $('#al').hidden=!('Notification' in window)||Notification.permission!=='default'}
+function fired(){try{return JSON.parse(localStorage.getItem('uch-fired')||'{}')}catch(e){return{}}}
+function remind(){const d=data();if(!d||!('Notification' in window)||Notification.permission!=='granted')return;
+  const now=Date.now(),f=fired();let ch=false;
+  (d.reminders||[]).forEach(r=>{const k=r.at+'|'+r.title;if(r.at<=now&&r.at>now-30*60e3&&!f[k]){f[k]=now;ch=true;
+    try{const n=new Notification(r.title,{body:r.body,icon:'icons/icon-192.png',tag:k,requireInteraction:true});n.onclick=()=>{fetch('/api/open',{method:'POST'}).catch(()=>{});n.close()}}catch(e){}}});
+  if(ch){Object.keys(f).forEach(k=>{if(f[k]<now-3*864e5)delete f[k]});localStorage.setItem('uch-fired',JSON.stringify(f))}}
+$('#open').onclick=()=>fetch('/api/open',{method:'POST'}).catch(()=>window.open('/?desktop=1'));
+$('#al').onclick=async()=>{try{await Notification.requestPermission()}catch(e){}draw()};
+addEventListener('storage',e=>{if(e.key==='uch-desk')draw()});
+draw();remind();setInterval(()=>{draw();remind()},20000);
+</script></body></html>

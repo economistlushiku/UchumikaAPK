@@ -125,6 +125,9 @@ Any change committed to the repository rebuilds the APK and web version automati
 | `.github/workflows/build.yml` | Builds the APK and web version on GitHub |
 | `capacitor.config.json` | Android app settings (name, ID) |
 
+## Windows app (from 2.7.1)
+Built the same way as Uchumika Simulation: `windows/build.sh` bundles node.exe, a small local server (`windows/launcher.js`) and the same web app the phones use, and makes `Uchumika-Setup.exe` and `Uchumika-Portable.exe` with NSIS. The app opens in its own Microsoft Edge (or Chrome) window at http://localhost:8095, signs in to the same Firebase project, and a small "Next activities" window (`www/desk.html`) shows the next three activities and pops up the reminders.
+
 ## What's new in 2.7
 - Goals, sub-goals and activities: a **Repeats** tick. When ticked, choose daily (time), weekly (days + time), monthly (dates + time) or yearly (months + dates + time). Not ticked = one date and time.
 - Goals follow their own deadlines, not the monthly budget phase.

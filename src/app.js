@@ -279,7 +279,10 @@ function deskSync(){clearTimeout(deskT);deskT=setTimeout(async()=>{if(!A()||!rea
   try{if(Capacitor.getPlatform()==='android')await WidgetBridge.setItems({items:JSON.stringify(items3),title:t('Next activities')+(fam?.name?' · '+fam.name:''),empty:t('Nothing coming up')})}catch(e){}
   try{if(Capacitor.isNativePlatform()&&notifyOK()){const pend=await LocalNotifications.getPending();const old=(pend.notifications||[]).filter(n=>n.id>=700000&&n.id<700100);if(old.length)await LocalNotifications.cancel({notifications:old.map(n=>({id:n.id}))});
     if(rems.length)await LocalNotifications.schedule({notifications:rems.map((r,i)=>({id:700000+i,title:r.title,body:r.body,schedule:{at:new Date(r.at),allowWhileIdle:true}}))})}}catch(e){}
-  try{if(window.uchumikaDesk)window.uchumikaDesk.update({next:items3,reminders:rems,labels:{title:t('Next activities'),empty:t('Nothing coming up'),open:t('Open Uchumika'),widget:t('Show on desktop'),startup:t('Start with Windows'),quit:t('Quit'),family:fam?.name||''}})}catch(e){}
+  const labels={title:t('Next activities'),empty:t('Nothing coming up'),open:t('Open Uchumika'),alerts:t('Turn on alerts'),widget:t('Show on desktop'),startup:t('Start with Windows'),quit:t('Quit'),family:fam?.name||''};
+  try{if(window.uchumikaDesk)window.uchumikaDesk.update({next:items3,reminders:rems,labels})}catch(e){}
+  // Windows app and browsers: the small "Next activities" window (desk.html) reads this and pops up the reminders
+  try{if(!Capacitor.isNativePlatform())localStorage.setItem('uch-desk',JSON.stringify({next:items3,reminders:rems,labels,lang,ts:Date.now()}))}catch(e){}
  },600)}
 setInterval(()=>{deskKey='';deskSync()},15*60e3);
 
