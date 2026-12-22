@@ -25,5 +25,5 @@ Section
   SetOutPath "$PLUGINSDIR\app"
   File /r "stage\app\*.*"
   SetOutPath "$EXEDIR"
-  ExecWait '"$PLUGINSDIR\node\node.exe" "$PLUGINSDIR\app\launcher.js"'
+  nsExec::Exec '"$PLUGINSDIR\node\node.exe" "$PLUGINSDIR\app\launcher.js"'
 SectionEnd

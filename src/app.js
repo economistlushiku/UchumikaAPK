@@ -274,15 +274,15 @@ const WidgetBridge=registerPlugin('UchumikaWidget');
 let deskKey='',deskT=0;
 function deskSync(){clearTimeout(deskT);deskT=setTimeout(async()=>{if(!A()||!ready)return;
   const n3=next3(),rems=upcoming(14).flatMap(e=>(e.rem||[]).map(r=>{const R0=REMS.find(x=>x[0]===r);return R0?{at:e.at-R0[2],title:e.title,body:t(R0[1])+' · '+whenTxt(e)}:null}).filter(Boolean)).filter(x=>x.at>Date.now()).sort((a,b)=>a.at-b.at).slice(0,60);
-  const key=JSON.stringify([fid,n3.map(e=>[e.id,e.at,e.title]),rems.map(r=>[r.at,r.title]),notifyOK(),lang]);if(key===deskKey)return;deskKey=key;
+  const key=JSON.stringify([fid,today(),fam?.review,n3.map(e=>[e.id,e.at,e.title]),rems.map(r=>[r.at,r.title]),notifyOK(),lang]);if(key===deskKey)return;deskKey=key;
   const items3=n3.map(e=>({title:e.title,when:whenAbs(e),at:e.at}));
   try{if(Capacitor.getPlatform()==='android')await WidgetBridge.setItems({items:JSON.stringify(items3),title:t('Next activities')+(fam?.name?' · '+fam.name:''),empty:t('Nothing coming up')})}catch(e){}
   try{if(Capacitor.isNativePlatform()&&notifyOK()){const pend=await LocalNotifications.getPending();const old=(pend.notifications||[]).filter(n=>n.id>=700000&&n.id<700100);if(old.length)await LocalNotifications.cancel({notifications:old.map(n=>({id:n.id}))});
     if(rems.length)await LocalNotifications.schedule({notifications:rems.map((r,i)=>({id:700000+i,title:r.title,body:r.body,schedule:{at:new Date(r.at),allowWhileIdle:true}}))})}}catch(e){}
   const labels={title:t('Next activities'),empty:t('Nothing coming up'),open:t('Open Uchumika'),alerts:t('Turn on alerts'),widget:t('Show on desktop'),startup:t('Start with Windows'),quit:t('Quit'),family:fam?.name||''};
   try{if(window.uchumikaDesk)window.uchumikaDesk.update({next:items3,reminders:rems,labels})}catch(e){}
-  // Windows app and browsers: the small "Next activities" window (desk.html) reads this and pops up the reminders
-  try{if(!Capacitor.isNativePlatform())localStorage.setItem('uch-desk',JSON.stringify({next:items3,reminders:rems,labels,lang,ts:Date.now()}))}catch(e){}
+  if(DESK){const rv=fam?.review?.freq?nextReviewDates(6).flatMap(d=>[{at:+d-36e5,title:'Uchumika',body:t('Family review meeting in one hour')},{at:+d,title:'Uchumika',body:t('Family review meeting now')+' — '+fmtRev(d)}]).filter(x=>x.at>Date.now()):[];
+    deskPost('/api/desk',{next:n3.map(e=>({title:e.title,when:whenTxt(e),day:e.d,at:e.at})),reminders:notifyOK()?rems.concat(rv).sort((a,b)=>a.at-b.at):[],labels,lang,ts:Date.now()})}
  },600)}
 setInterval(()=>{deskKey='';deskSync()},15*60e3);
 
@@ -318,12 +318,15 @@ function myTasks(d){return items('activity').filter(a=>st(a)==='approved'&&(a.fr
 
 /* ================= notifications (phone) ================= */
 const notifyOK=()=>lsGet('uch-notify')==='1';
-async function enableNotifications(){try{const p=await LocalNotifications.requestPermissions();if(p.display==='granted'){lsSet('uch-notify','1');toast(t('Reminders are on'));scheduleReviews();checkNotify()}else toast(t('Notifications were not allowed on this device'))}catch(e){toast(t('Notifications are not available here'))}}
+// Windows app: the local Uchumika program shows the desktop panel, the tray icon and Windows notifications
+const DESK=!Capacitor.isNativePlatform()&&/(^|[?&])desktop=1/.test(location.search)&&/^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const deskPost=(p,body)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).catch(()=>{});
+async function enableNotifications(){if(DESK){lsSet('uch-notify','1');deskPost('/api/notify',{title:'Uchumika',body:t('Reminders are on')});toast(t('Reminders are on'));deskKey='';deskSync();checkNotify();return}try{const p=await LocalNotifications.requestPermissions();if(p.display==='granted'){lsSet('uch-notify','1');toast(t('Reminders are on'));scheduleReviews();checkNotify()}else toast(t('Notifications were not allowed on this device'))}catch(e){toast(t('Notifications are not available here'))}}
 let notifyBusy=false;
 async function checkNotify(){if(!notifyOK()||notifyBusy||!ready||!A())return;notifyBusy=true;
   try{const sent=JSON.parse(lsGet('uch-sent')||'{}');const now=Date.now();const list=alerts().filter(a=>/^(low|exp|tr)-/.test(a.k)&&!sent[a.k]);
-    if(list.length){await LocalNotifications.schedule({notifications:list.slice(0,5).map((a,i)=>({id:(now%100000)*10+i,title:'Uchumika',body:a.txt}))});list.forEach(a=>sent[a.k]=now);lsSet('uch-sent',JSON.stringify(sent))}}catch(e){}finally{notifyBusy=false}}
-async function scheduleReviews(){if(!notifyOK()||!fam?.review?.freq)return;const key=JSON.stringify(fam.review);if(lsGet('uch-revkey')===key)return;
+    if(list.length&&DESK){list.slice(0,5).forEach(a=>deskPost('/api/notify',{title:'Uchumika',body:a.txt}));list.forEach(a=>sent[a.k]=now);lsSet('uch-sent',JSON.stringify(sent))}else if(list.length){await LocalNotifications.schedule({notifications:list.slice(0,5).map((a,i)=>({id:(now%100000)*10+i,title:'Uchumika',body:a.txt}))});list.forEach(a=>sent[a.k]=now);lsSet('uch-sent',JSON.stringify(sent))}}catch(e){}finally{notifyBusy=false}}
+async function scheduleReviews(){if(DESK){deskKey='';deskSync();return}if(!notifyOK()||!fam?.review?.freq)return;const key=JSON.stringify(fam.review);if(lsGet('uch-revkey')===key)return;
   try{const pend=await LocalNotifications.getPending();const old=(pend.notifications||[]).filter(n=>n.id>=900000&&n.id<900020);if(old.length)await LocalNotifications.cancel({notifications:old.map(n=>({id:n.id}))});
     const ds=nextReviewDates(8);await LocalNotifications.schedule({notifications:ds.flatMap((d,i)=>[{id:900000+i*2,title:'Uchumika',body:t('Family review meeting now')+' — '+fmtRev(d),schedule:{at:d}},{id:900001+i*2,title:'Uchumika',body:t('Family review meeting in one hour'),schedule:{at:new Date(d-36e5)}}]).filter(n=>n.schedule.at>new Date())});lsSet('uch-revkey',key)}catch(e){}}
 

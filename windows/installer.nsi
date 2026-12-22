@@ -52,9 +52,9 @@ Section "Uchumika Family App" SecMain
   File /r "stage\app\*.*"
   SetOutPath "$INSTDIR"
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\node\node.exe" '"$INSTDIR\app\launcher.js"' "$INSTDIR\uchumika.ico" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs"' "$INSTDIR\uchumika.ico" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall ${APPNAME}.lnk" "$INSTDIR\uninstall.exe"
-  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\node\node.exe" '"$INSTDIR\app\launcher.js"' "$INSTDIR\uchumika.ico" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$DESKTOP\${APPNAME}.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs"' "$INSTDIR\uchumika.ico" 0
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\UchumikaFamily" "DisplayName" "Uchumika Family App"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\UchumikaFamily" "DisplayVersion" "${VERSION}"
@@ -64,8 +64,8 @@ Section "Uchumika Family App" SecMain
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\UchumikaFamily" "NoModify" 1
 SectionEnd
 
-Section "Show the next activities when Windows starts" SecStart
-  CreateShortcut "$SMSTARTUP\Uchumika next activities.lnk" "$INSTDIR\node\node.exe" '"$INSTDIR\app\launcher.js" --panel' "$INSTDIR\uchumika.ico" 0 SW_SHOWMINIMIZED
+Section "Start with Windows (tray icon, next activities and reminders)" SecStart
+  CreateShortcut "$SMSTARTUP\Uchumika next activities.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs" --panel' "$INSTDIR\uchumika.ico" 0
 SectionEnd
 
 Section "Uninstall"

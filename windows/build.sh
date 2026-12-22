@@ -9,7 +9,8 @@ if [ ! -f node.exe ]; then npm pack node-win-x64@22.23.5 >/dev/null && tar xzf n
 cp node.exe stage/node/node.exe
 cp uchumika.ico stage/uchumika.ico
 cp -r ../www stage/app/www
-cp launcher.js stage/app/launcher.js
+cp launcher.js desk.ps1 start.vbs stage/app/
+cp uchumika.ico stage/app/uchumika.ico
 node -e "require('fs').writeFileSync('stage/app/package.json', JSON.stringify({name:'uchumika-windows',version:'$VERSION',private:true}))"
 makensis -V2 -DVERSION=$VERSION installer.nsi
 makensis -V2 -DVERSION=$VERSION portable.nsi
