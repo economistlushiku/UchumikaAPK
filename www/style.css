@@ -184,3 +184,17 @@ select.inline{width:auto;min-height:38px}
 .fbox{margin:6px 0}
 .fbox.dgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
 .fbox.dgrid .chk{margin:0;justify-content:center;border:1px solid var(--line,#d9d4c7);border-radius:6px;padding:5px 0;font-size:13px}
+/* v2.8: list +/- buttons, per-person amounts, spaces table */
+.lsel{display:flex;gap:6px;align-items:center}
+.lsel select{flex:1;min-width:0}
+.lsel .icon{flex:none;width:34px;height:34px;padding:0;font-size:18px;line-height:1}
+.laddbox{display:flex;gap:6px;margin:-4px 0 10px}
+.laddbox input{flex:1}
+.mrows,.sptab{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin:4px 0 10px}
+.mrow{display:flex;align-items:center;gap:8px;margin:0}
+.mrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrow input,.mrow select{width:11em;flex:none;margin:0}
+.indrow.g2{grid-template-columns:2fr 1fr}
+#dlg label.chk,#dlg .mrow{display:flex;flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
+#dlg label.chk{margin:8px 0}
+#dlg label.chk input{width:20px;height:20px;flex:none}

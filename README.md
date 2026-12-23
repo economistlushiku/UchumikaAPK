@@ -125,6 +125,14 @@ Any change committed to the repository rebuilds the APK and web version automati
 | `.github/workflows/build.yml` | Builds the APK and web version on GitHub |
 | `capacitor.config.json` | Android app settings (name, ID) |
 
+## What's new in 2.8
+- **Private personal spaces.** A person's personal budget, giving, goals, meals and stock are stored in `families/{fid}/priv` and only they can read them — not even the heads. The heads see only the allowance they give from the family budget. **Publish the new `firestore.rules`** (Firebase console › Firestore › Rules) for this to work; until then personal records stay shared as before.
+- **Spaces per member.** In Family › Edit member, the head chooses for Budget, Giving, Goals, Meals and Stock: no access, family space, personal space or both. House help get private personal spaces by default.
+- **Activities:** a budget can be set when planning (added to the family or personal budget for each month until December). When recording, say whether the person responsible did it, someone outside the family helped for free, or someone was paid (paid now, or owed).
+- **Spending paid by someone outside the family**, optionally as a loan; **income that is a loan**; **Debts** list with partial payments until settled, and old debts.
+- **Meals:** cooked or bought; per-person budgets and guests paid for; reflected in family or personal balances.
+- **+ / − on lists** (categories, meals, units): family changes need the household head's approval, personal ones apply at once.
+
 ## Windows app (from 2.7.1)
 Built the same way as Uchumika Simulation: `windows/build.sh` bundles node.exe, a small local server (`windows/launcher.js`) and the same web app the phones use, and makes `Uchumika-Setup.exe` and `Uchumika-Portable.exe` with NSIS. The app opens in its own Microsoft Edge (or Chrome) window at http://localhost:8095, signs in to the same Firebase project, and a small "Next activities" window (`www/desk.html`) shows the next three activities and pops up the reminders.
 

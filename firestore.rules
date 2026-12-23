@@ -1,5 +1,6 @@
 rules_version = '2';
-// Uchumika Family App v2.4 — Firestore security rules. One email can belong to several families.
+// Uchumika Family App v2.8 — Firestore security rules. One email can belong to several families.
+// Personal spaces are private: families/{fid}/priv holds records only their owner can read or change (not even the heads).
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -66,11 +67,18 @@ service cloud.firestore {
         allow update: if false;
       }
 
+      // Private personal space: only the owner can read, add, change or delete their own records.
+      match /priv/{id} {
+        allow read, delete: if linked(fid) && od().owner == mid(fid);
+        allow create: if linked(fid) && nd().owner == mid(fid);
+        allow update: if linked(fid) && od().owner == mid(fid) && nd().owner == mid(fid);
+      }
+
       // Plans, records and stock. A member reads a record only if the heads' visibility settings put them on its readers list.
       match /{col}/{id} {
-        allow read: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
+        allow read: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews', 'debts']
           && (isAdmin(fid) || (linked(fid) && mid(fid) in od().readers));
-        allow create: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
+        allow create: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews', 'debts']
           && (isAdmin(fid) || (linked(fid) && (
                (col == 'items' && nd().by == mid(fid) && (nd().status == 'pending'
                   || (nd().status == 'approved' && nd().scope == 'personal' && nd().owner == mid(fid) && nd().kind in ['goal', 'activity'])))
@@ -79,18 +87,20 @@ service cloud.firestore {
             || (col == 'transfers' && nd().from == mid(fid) && nd().status == 'pending')
             || (col == 'requests' && nd().by == mid(fid) && nd().status == 'open')
             || (col in ['cook', 'moves'] && nd().by == mid(fid))
-            || (col == 'stock' && nd().by == mid(fid)))));
-        allow update: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
+            || (col == 'stock' && nd().by == mid(fid))
+            || (col == 'debts' && nd().by == mid(fid)))));
+        allow update: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews', 'debts']
           && (isAdmin(fid) || (linked(fid) && (
                (col == 'items' && (od().by == mid(fid) || (od().scope == 'personal' && od().owner == mid(fid)))
                   && (od().status != 'approved' || od().scope == 'personal')
                   && (nd().status == od().status || nd().status == 'pending') && nd().by == od().by)
             || (col == 'transfers' && od().to == mid(fid) && od().status == 'pending' && nd().status in ['accepted', 'declined'])
-            || (col == 'stock' && mid(fid) in od().readers))));
-        allow delete: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews']
-          && (isAdmin(fid) || (linked(fid) && od().by == mid(fid) && col in ['items', 'spend', 'logs', 'requests', 'transfers']
+            || (col == 'stock' && mid(fid) in od().readers)
+            || (col == 'debts' && (od().by == mid(fid) || (mid(fid) in od().readers && nd().amt == od().amt && nd().by == od().by && nd().creditor == od().creditor))))));
+        allow delete: if col in ['items', 'spend', 'logs', 'transfers', 'cook', 'stock', 'moves', 'requests', 'reviews', 'debts']
+          && (isAdmin(fid) || (linked(fid) && od().by == mid(fid) && col in ['items', 'spend', 'logs', 'requests', 'transfers', 'debts']
               && (col != 'items' || od().status != 'approved' || od().scope == 'personal')
-              && (col != 'spend' || od().status != 'ok')));
+              && (col != 'spend' || od().status != 'ok' || od().get('personal', false) == true)));
       }
     }
   }
