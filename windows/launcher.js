@@ -6,7 +6,7 @@
 'use strict';
 const os = require('os'); const fs = require('fs'); const path = require('path'); const net = require('net'); const http = require('http');
 const { exec, spawn } = require('child_process');
-process.title = 'Uchumika';
+process.title = 'Uchumika Family App';
 const APP = 'Uchumika Family App';
 const base = process.env.APPDATA || os.homedir();
 const WWW = path.join(__dirname, 'www');
@@ -42,7 +42,7 @@ function serve(port) {
         try {
           const j = JSON.parse(body || '{}');
           if (u.pathname === '/api/desk') cur = { ...j, instant: cur.instant || [] };
-          else cur.instant = (cur.instant || []).concat([{ id: Date.now() + Math.random(), title: String(j.title || 'Uchumika'), body: String(j.body || '') }]).slice(-10);
+          else cur.instant = (cur.instant || []).concat([{ id: Date.now() + Math.random(), title: String(j.title || 'Uchumika Family App'), body: String(j.body || '') }]).slice(-10);
           fs.writeFileSync(DESK, JSON.stringify(cur));
         } catch (e) { /* bad data */ }
         res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}');

@@ -31,7 +31,7 @@ $form.ShowInTaskbar = $false
 $form.StartPosition = 'Manual'
 $form.TopMost = $false
 $form.BackColor = [System.Drawing.Color]::FromArgb(11, 93, 99)
-$form.Text = 'Uchumika'
+$form.Text = 'Uchumika Family App'
 $g = $form.CreateGraphics(); $script:s = $g.DpiX / 96; $g.Dispose()
 $S = $script:s
 $W = [int](320 * $S); $H = [int](176 * $S)
@@ -95,10 +95,10 @@ $form.add_MouseDown({ param($o, $e) if ($e.Clicks -ge 2) { Post "/api/open"; ret
 # ---- tray icon ----
 $ni = New-Object System.Windows.Forms.NotifyIcon
 try { $ni.Icon = New-Object System.Drawing.Icon($Icon) } catch { $ni.Icon = [System.Drawing.SystemIcons]::Information }
-$ni.Text = 'Uchumika'
+$ni.Text = 'Uchumika Family App'
 $ni.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$miOpen = New-Object System.Windows.Forms.ToolStripMenuItem('Open Uchumika')
+$miOpen = New-Object System.Windows.Forms.ToolStripMenuItem('Open Uchumika Family App')
 $miShow = New-Object System.Windows.Forms.ToolStripMenuItem('Show on desktop')
 $miQuit = New-Object System.Windows.Forms.ToolStripMenuItem('Quit')
 $miShow.Checked = $script:show
@@ -115,14 +115,14 @@ $miShow.add_Click({
 $miQuit.add_Click({ $ni.Visible = $false; Post '/api/quit'; [System.Windows.Forms.Application]::Exit() })
 
 function SaveFired { $now = NowMs; $lines = @(); foreach ($k in @($script:fired.Keys)) { if ($script:fired[$k] -gt ($now - 3 * 86400000)) { $lines += ($k + "`t" + $script:fired[$k]) } else { $script:fired.Remove($k) } }; Set-Content -Path $firedFile -Value $lines -Encoding UTF8 }
-function Pop([string]$t, [string]$b) { if (-not $t) { $t = 'Uchumika' }; if (-not $b) { $b = ' ' }; $ni.ShowBalloonTip(15000, $t, $b, [System.Windows.Forms.ToolTipIcon]::Info) }
+function Pop([string]$t, [string]$b) { if (-not $t) { $t = 'Uchumika Family App' }; if (-not $b) { $b = ' ' }; $ni.ShowBalloonTip(15000, $t, $b, [System.Windows.Forms.ToolTipIcon]::Info) }
 function Load {
   if (-not (Test-Path $Data)) { return }
   $st = (Get-Item $Data).LastWriteTimeUtc
   if ($st -eq $script:stamp) { return }
   $script:stamp = $st
   try { $script:state = [IO.File]::ReadAllText($Data, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { return }
-  $miOpen.Text = (Label 'open' 'Open Uchumika'); $miShow.Text = (Label 'widget' 'Show on desktop'); $miQuit.Text = (Label 'quit' 'Quit')
+  $miOpen.Text = (Label 'open' 'Open Uchumika Family App'); $miShow.Text = (Label 'widget' 'Show on desktop'); $miQuit.Text = (Label 'quit' 'Quit')
   $form.Invalidate()
 }
 function Check {

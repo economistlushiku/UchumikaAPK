@@ -1,6 +1,6 @@
 ; Uchumika Family App - Windows installer (NSIS), built on Linux with: makensis -DVERSION=x.y.z installer.nsi
 Unicode true
-!define APPNAME "Uchumika"
+!define APPNAME "Uchumika Family App"
 !ifndef VERSION
   !define VERSION "0.0.0"
 !endif
@@ -24,7 +24,7 @@ VIAddVersionKey "LegalCopyright" "Eliya Lushiku"
 !define MUI_COMPONENTSPAGE_NODESC
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
-!define MUI_FINISHPAGE_RUN_TEXT "Start Uchumika now"
+!define MUI_FINISHPAGE_RUN_TEXT "Start Uchumika Family App now"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
@@ -51,6 +51,10 @@ Section "Uchumika Family App" SecMain
   SetOutPath "$INSTDIR\app"
   File /r "stage\app\*.*"
   SetOutPath "$INSTDIR"
+  ; shortcuts of versions before 2.8.1 were called just "Uchumika"
+  Delete "$DESKTOP\Uchumika.lnk"
+  RMDir /r "$SMPROGRAMS\Uchumika"
+  Delete "$SMSTARTUP\Uchumika next activities.lnk"
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs"' "$INSTDIR\uchumika.ico" 0
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall ${APPNAME}.lnk" "$INSTDIR\uninstall.exe"
@@ -65,13 +69,14 @@ Section "Uchumika Family App" SecMain
 SectionEnd
 
 Section "Start with Windows (tray icon, next activities and reminders)" SecStart
-  CreateShortcut "$SMSTARTUP\Uchumika next activities.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs" --panel' "$INSTDIR\uchumika.ico" 0
+  CreateShortcut "$SMSTARTUP\${APPNAME} - next activities.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\app\start.vbs" --panel' "$INSTDIR\uchumika.ico" 0
 SectionEnd
 
 Section "Uninstall"
   nsExec::Exec `powershell -NoProfile -WindowStyle Hidden -Command "Get-Process node -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR*' } | Stop-Process -Force"`
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMSTARTUP\Uchumika next activities.lnk"
+  Delete "$SMSTARTUP\${APPNAME} - next activities.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\node"

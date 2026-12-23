@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="uch_widget_label">Uchumika – next activities</string>
+    <string name="uch_widget_label">Uchumika Family App – next activities</string>
     <string name="uch_widget_desc">Your next three family activities</string>
 </resources>

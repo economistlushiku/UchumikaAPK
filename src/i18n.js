@@ -485,4 +485,12 @@ export const SW = {
   "Old debt": "Deni la zamani",
   "No access": "Hana ruhusa",
   "Both spaces": "Nafasi zote mbili",
+  "Open Uchumika Family App": "Fungua Uchumika Family App",
+  "Plan debt repayment": "Panga ulipaji wa deni",
+  "Repay a debt": "Lipa deni",
+  "Planned repayment in": "Ulipaji uliopangwa",
+  "awaiting approval": "inasubiri idhini",
+  "Set aside money in this month’s budget to pay back a debt. It is added as a “Debt repayment” spending line.": "Tenga pesa kwenye bajeti ya mwezi huu kulipa deni. Inaongezwa kama kipengele cha matumizi “Ulipaji wa deni”.",
+  "Amount to repay in": "Kiasi cha kulipa mwezi",
+  "Repay": "Lipa",
 };

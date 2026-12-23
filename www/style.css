@@ -198,3 +198,4 @@ select.inline{width:auto;min-height:38px}
 #dlg label.chk,#dlg .mrow{display:flex;flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
 #dlg label.chk{margin:8px 0}
 #dlg label.chk input{width:20px;height:20px;flex:none}
+@media(max-width:600px){.brand h1{font-size:17px;line-height:1.15}}
