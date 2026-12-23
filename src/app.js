@@ -11,6 +11,7 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { firebaseConfig } from './firebase-config.js';
 import { SW } from './i18n.js';
+import { initInsights, analyze, memberInsights, makePdf, presetRange } from './insights.js';
 
 /* ================= language & look ================= */
 let lang=lsGet('uch-lang')||'en';
@@ -43,7 +44,8 @@ const pct=(a,b)=>b?Math.round(a/b*100):0;
 
 /* ================= reference lists ================= */
 const WORDS=['First','Second','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth','Eleventh','Twelfth','Thirteenth','Fourteenth','Fifteenth','Sixteenth','Seventeenth','Eighteenth','Nineteenth','Twentieth'];
-const POS=['Father','Mother',...WORDS.map(w=>w+' child'),'Grandparent','Other relative','Family friend','Neighbor','House help / Cook'];
+const POS=['Father','Mother','Child','Grandparent','Other relative','Family friend','Neighbor','House help / Cook'];
+const posIdx=p=>{const i=POS.indexOf(p);return i>=0?i:/child$/i.test(p||'')?2.5:99};
 const posTxt=m=>m?(/^Other|friend|Neighbor/.test(m.pos)&&m.posOther?t(m.pos)+' ('+m.posOther+')':t(m.pos)):'';
 const SECS=[['budget','Budget & spending'],['giving','Giving & contributions'],['goals','Goals & activities'],['meals','Meal plan'],['stock','Home stock'],['reports','Family reports'],['chat','Chat']];
 // which space each member gets in each tab: none, family, personal or both (house help get private personal spaces)
@@ -57,7 +59,7 @@ const OUTC=[['Food & groceries','Need'],['Rent & housing','Need'],['Building & m
  ['Clothing','Want'],['Leisure & eating out','Want'],['Gifts & celebrations','Want'],['TV & subscriptions','Want'],['Travel & holidays','Want'],['Furniture & appliances','Want'],['Hobbies & sports','Want'],
  ['Savings','Saving'],['Emergency fund','Saving'],['Investment','Saving'],['SACCO / VICOBA / group savings','Saving'],['Pension & retirement','Saving'],["Children's education fund",'Saving'],['Other','Want']];
 const PRI=Object.fromEntries(OUTC);
-const INC=['Salary','Business income','Consulting','Farm income','Livestock & produce sales','Rent income','Allowances & bonuses','Casual work & side jobs','Own earnings','Pension','Interest & dividends','SACCO / VICOBA payout','Remittances from relatives','Gifts & support','Sale of assets','Loan received','Other income'];
+const INC=['Salary','Business income','Consulting','Farm income','Livestock & produce sales','Rent income','Allowances & bonuses','Casual work & side jobs','Own earnings','Pension','Interest & dividends','SACCO / VICOBA payout','Remittances from relatives','Gifts & support','Sale of assets','Loan received','Repayment from others','Other income'];
 const TYPES=[['Need','Need'],['Want','Want'],['Saving','Saving']];
 const priOf=l=>l.pri||PRI[l.cat]||'Want';
 const SAVC=OUTC.filter(x=>x[1]==='Saving').map(x=>x[0]),SPENDC=OUTC.filter(x=>x[1]!=='Saving').map(x=>x[0]);
@@ -160,13 +162,13 @@ let user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,fail
 const VIEWS=['home','approvals','budget','giving','goals','meals','stock','achievements','reports','chat','family'];
 let tab=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'home';
 let month=today().slice(0,7);
-let ui={scope:'family',gf:'all',achPer:'month',achDate:today(),achWho:'me',mealWeek:null,stockCat:'food',repPart:'personal',repWho:'',room:'family'};
+let ui={ins:{p:'month',whose:'',type:'all',cat:'all',unplanned:false,from:'',to:''},scope:'family',gf:'all',achPer:'month',achDate:today(),achWho:'me',mealWeek:null,stockCat:'food',repPart:'personal',repWho:'',room:'family'};
 const cur=()=>fam?.currency||'TZS';
 const money=n=>{const c=cur(),dd=['TZS','UGX','KES','RWF'].includes(c)?0:2;const v=Number(n||0);return(v<0?'−':'')+c+' '+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:dd,maximumFractionDigits:dd})};
 const fref=(...p)=>doc(db,'families',fid,...p);
 
 /* ================= identity & permissions ================= */
-const members=()=>Object.values(D.members).sort((a,b)=>POS.indexOf(a.pos)-POS.indexOf(b.pos)||String(a.name).localeCompare(b.name));
+const members=()=>Object.values(D.members).sort((a,b)=>posIdx(a.pos)-posIdx(b.pos)||String(a.name).localeCompare(b.name));
 const activeMembers=()=>members().filter(m=>!m.inactive);
 const adminUser=()=>!!(user&&fam&&(fam.headUid===user.uid||(fam.deputyUid&&fam.deputyUid===user.uid)));
 const headUser=()=>!!(user&&fam&&fam.headUid===user.uid);
@@ -315,11 +317,16 @@ function spendVisible(){const a=A();return Object.values(D.spend).filter(s=>{if(
 const counted=s=>s.status!=='pending'&&s.status!=='rejected'&&!s.ext;
 /* debts: loans and unpaid services, paid back in parts until settled */
 const debtPaid=d=>sum(d.payments||[],x=>x.amt),debtLeft=d=>Math.max(0,(Number(d.amt)||0)-debtPaid(d));
-const debtsFor=(scope,who)=>Object.values(D.debts).filter(d=>scope==='family'?d.scope!=='personal':d.scope==='personal'&&d.owner===who);
-const DEBTK={loan:'Item paid for us on loan',money:'Money borrowed',service:'Unpaid work or service',old:'Old debt'};
+const dirOf=d=>d.dir==='in'?'in':'out';
+const debtsFor=(scope,who,dir='out')=>Object.values(D.debts).filter(d=>dirOf(d)===dir&&(scope==='family'?d.scope!=='personal':d.scope==='personal'&&d.owner===who));
+const DEBTK={loan:'Item paid for us on loan',money:'Money borrowed',service:'Unpaid work or service',old:'Old debt',lent:'Money we lent',spentfor:'We paid for them — they will pay back',oldin:'Old money owed to us'};
+// names of people outside the family already in the records, so they can be picked instead of typed again
+function peopleNames(){const n=[];Object.values(D.debts).forEach(d=>n.push(d.creditor));Object.values(D.spend).forEach(s=>{n.push(s.ext?.name,s.loan?.name,s.forOther?.name);(s.meal?.guests||[]).forEach(g=>n.push(g.name))});Object.values(D.logs).forEach(l=>n.push(l.helper));
+  return uniq(n.map(x=>String(x||'').trim())).sort((a,b)=>a.localeCompare(b))}
+const peopleList=()=>`<datalist id="people">${peopleNames().map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
 /* lists with "Other": members can add (+) or remove (−) items; family changes need the household head's approval */
-const LISTS={out:SPENDC,sav:SAVC,in:INC,giv:GIVC,slot:SLOTS,unit:UNITS};
-const LISTN={out:'Spending categories',sav:'Saving categories',in:'Income categories',giv:'Giving categories',slot:'Meals',unit:'Units'};
+const LISTS={out:SPENDC,sav:SAVC,in:INC,giv:GIVC,slot:SLOTS,unit:UNITS,pos:POS};
+const LISTN={out:'Spending categories',sav:'Saving categories',in:'Income categories',giv:'Giving categories',slot:'Meals',unit:'Units',pos:'Member titles'};
 function listOf(k,scope,keep){const base=LISTS[k];
   const ch=Object.values(D.items).filter(i=>i.kind==='list'&&i.list===k&&(i.scope!=='personal'?(st(i)==='approved'||(i.op==='add'&&st(i)==='pending'&&i.by===actId)):scope==='personal'&&i.owner===actId));
   const rm=new Set(ch.filter(x=>x.op==='remove').map(x=>x.name)),adds=ch.filter(x=>x.op==='add').map(x=>x.name);
@@ -700,6 +707,7 @@ function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giv
   ${showBar?`${bar(p,over)}<div class="mut">${inc?t('Received'):priOf(l)==='Saving'?t('Saved'):t('Spent')} ${money(a)}${!inc?' · '+(over?money(a-l.amt)+' '+t('over budget'):money(l.amt-a)+' '+t('left')):''}</div>`:''}
   ${l.hnote?`<div class="mut">${t('Head’s note')}: ${esc(l.hnote)}</div>`:''}${ro?'':itemActs(l)}</div>`}
 function vBudget(){
+  if(ui.bview==='debts')return vDebts();
   const m=month,plan=phase(m)==='planning',sc=ui.scope,who=sc==='personal'?pwho():null,s=budgetStats(m,sc,'general',who);
   const all=items('budget').filter(i=>i.month===m&&(i.group||'general')==='general'&&scopeMatch(i));
   const bal=s.pin-s.pout,sr=s.pin?(s.pri.Saving+Math.max(0,bal))/s.pin:0,tot=s.pri.Need+s.pri.Want+s.pri.Saving||1;
@@ -712,8 +720,8 @@ function vBudget(){
   const inc=all.filter(l=>l.dir==='in'),exp=all.filter(l=>l.dir!=='in');
   const allocAll=sc==='personal'?items('budget').filter(i=>i.month===m&&i.scope!=='personal'&&i.cat===ALLOW&&i.member===who):[];
   const log=s.sp.slice().concat(spendVisible().filter(x=>x.date.slice(0,7)===m&&x.status==='pending'&&(sc==='family'?!x.personal:x.personal&&(x.for||x.by)===who))).sort((a,b)=>b.date.localeCompare(a.date)||(b.ts||0)-(a.ts||0));
-  const btns=plan?[`<button class="pri" data-act="form" data-f="budget" data-dir="in">${addLbl('Add income','Suggest income')}</button>`,`<button class="pri" data-act="form" data-f="budget">${addLbl('Add spending','Suggest spending')}</button>`,`<button class="pri" data-act="form" data-f="budget" data-sv="1">${addLbl('Add saving','Suggest saving')}</button>`,`<button class="pri" data-act="form" data-f="plandebt">${t('Plan debt repayment')}</button>`,sc==='personal'?`<button data-act="form" data-f="fund">${t('Funding')}</button>`:'']
-    :[`<button class="pri" data-act="form" data-f="spend">${t('Record spending')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-dir="in">${t('Record income')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-sv="1">${t('Record saving')}</button>`,`<button class="pri" data-act="form" data-f="paydebt">${t('Repay a debt')}</button>`];
+  const btns=plan?[`<button class="pri" data-act="form" data-f="budget" data-dir="in">${addLbl('Add income','Suggest income')}</button>`,`<button class="pri" data-act="form" data-f="budget">${addLbl('Add spending','Suggest spending')}</button>`,`<button class="pri" data-act="form" data-f="budget" data-sv="1">${addLbl('Add saving','Suggest saving')}</button>`,debtBtn(sc,who),sc==='personal'?`<button data-act="form" data-f="fund">${t('Funding')}</button>`:'']
+    :[`<button class="pri" data-act="form" data-f="spend">${t('Record spending')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-dir="in">${t('Record income')}</button>`,`<button class="pri" data-act="form" data-f="spend" data-sv="1">${t('Record saving')}</button>`,debtBtn(sc,who)];
   const groups=[['Need','Needs'],['Want','Wants']].map(([k,l])=>[k,l,exp.filter(x=>priOf(x)===k)]).filter(x=>x[2].length),savs=exp.filter(x=>priOf(x)==='Saving');
   return`<div class="sec">${phaseBanner()}</div>
   <div class="sec row sp"><h2>${t('Budget')}</h2><div class="row">${scopeSeg()}${pwhoSel()}</div></div>${privNote()}
@@ -728,16 +736,29 @@ function vBudget(){
   ${sec(t('Income'),`<div class="list">${allocAll.map(l=>lineCard({...l,dir:'in',desc:t('From the family budget')},true)).join('')}${inc.map(l=>lineCard(l)).join('')}${inc.length||allocAll.length?'':empty(t('No income planned for this month.'))}</div>`)}
   ${sec(t('Spending'),groups.length?groups.map(([k,l,ls])=>`<div class="grp"><div class="grph"><span>${t(l)}</span><b>${money(sum(ls.filter(x=>st(x)==='approved'),x=>x.amt))}</b></div><div class="list">${ls.map(x=>lineCard(x)).join('')}</div></div>`).join(''):empty(t('No spending planned for this month.')))}
   ${sec(t('Savings'),savs.length?`<div class="list">${savs.map(x=>lineCard(x)).join('')}</div>`:empty(t('No savings planned for this month.')))}
-  ${log.length||!plan?sec(t('Money records'),log.length?spendTable(log):empty(t('Nothing recorded this month.'))):''}
-  ${debtSec(sc,who,plan)}`;
+  ${log.length||!plan?sec(t('Money records'),log.length?spendTable(log):empty(t('Nothing recorded this month.'))):''}`;
 }
-function debtSec(sc,who,plan){const ds=debtsFor(sc,who).sort((a,b)=>a.date.localeCompare(b.date)),open=ds.filter(d=>debtLeft(d)>0),done=ds.filter(d=>debtLeft(d)<=0);
-  const row=d=>{const left=debtLeft(d),old=d.kind==='old'||daysTo(d.date)<-90;return`<div class="item"><div class="t"><div><b>${esc(d.creditor)}</b>${old&&left>0?` <span class="chip no">${t('Old')}</span>`:''}<div class="mut">${esc(t(DEBTK[d.kind]||'Debt'))}${d.what?' · '+esc(d.what):''} · ${fmtD(d.date,{day:'numeric',month:'short',year:'numeric'})}${d.for&&sc==='family'?' · '+esc(nm(d.for)):''}</div>${(d.payments||[]).length?`<div class="mut">${t('Paid')}: ${d.payments.map(x=>money(x.amt)+' ('+fmtD(x.date)+')').join(', ')}</div>`:''}${(()=>{const pl=Object.values(D.items).filter(l=>l.kind==='budget'&&l.debt===d.id&&l.month===month&&st(l)!=='rejected');return pl.length?`<div class="mut">${t('Planned repayment in')} ${monLabel(month)}: ${money(sum(pl,l=>l.amt))}${pl.some(l=>st(l)==='pending')?' · '+t('awaiting approval'):''}</div>`:''})()}</div><div style="text-align:right"><div class="amt">${money(left)}</div><div class="mut">${t('of')} ${money(d.amt)}</div></div></div>
-   <div class="acts">${left>0&&!plan?`<button class="sm pri" data-act="form" data-f="paydebt" data-id="${d.id}">${t('Pay')}</button>`:''}${moreBtn((isAdmin()||d.by===actId)?`<button data-act="deldebt" data-id="${d.id}">${t('Delete')}</button>`:'')}</div></div>`};
-  return sec(t('Debts'),(open.length?`<div class="list">${open.map(row).join('')}</div>`:empty(t('No debts. Loans and unpaid services you record appear here until they are fully paid.')))+(done.length?`<details style="margin-top:10px"><summary>${t('Fully paid')} (${done.length})</summary><div class="list" style="margin-top:8px">${done.map(row).join('')}</div></details>`:''),
-   `<button class="sm" data-act="form" data-f="olddebt">+ ${t('Add a debt')}</button>`)}
+const debtBtn=(sc,who)=>{const o=sum(debtsFor(sc,who,'out'),debtLeft),i=sum(debtsFor(sc,who,'in'),debtLeft);return`<button data-act="bview" data-k="debts">💳 ${t('Debts')}${o||i?` <span class="mut">(${o?t('we owe')+' '+money(o):''}${o&&i?' · ':''}${i?t('owed to us')+' '+money(i):''})</span>`:''}</button>`};
+function vDebts(){const sc=ui.scope,who=sc==='personal'?pwho():null,plan=planning();
+  const out=debtsFor(sc,who,'out'),inn=debtsFor(sc,who,'in'),to=sum(out,debtLeft),ti=sum(inn,debtLeft);
+  const btns=plan?[`<button class="pri" data-act="form" data-f="plandebt">${t('Plan debt repayment')}</button>`,`<button class="pri" data-act="form" data-f="plandebt" data-dir="in">${t('Plan money to receive back')}</button>`]
+    :[`<button class="pri" data-act="form" data-f="paydebt">${t('Repay a debt')}</button>`,`<button class="pri" data-act="form" data-f="receive">${t('Receive money back')}</button>`,`<button data-act="form" data-f="lend">${t('Lend money')}</button>`];
+  return`<div class="sec">${phaseBanner()}</div>
+  <div class="sec row sp"><h2>${t('Debts')}</h2><div class="row">${scopeSeg()}${pwhoSel()}<button class="sm" data-act="bview" data-k="">‹ ${t('Back to budget')}</button></div></div>${privNote()}
+  <div class="sec row">${btns.join('')}</div>
+  <div class="sec figs"><div class="fig"><span class="mut">${t('We owe')}</span><b class="${to?'neg':''}">${money(to)}</b></div><div class="fig"><span class="mut">${t('Owed to us')}</span><b>${money(ti)}</b></div><div class="fig"><span class="mut">${t('Net')}</span><b class="${ti-to<0?'neg':'pos'}">${money(ti-to)}</b></div></div>
+  <p class="sec mut">${plan?t('Planning: set aside money in this month’s budget to repay debts, and plan the money people will pay back to you.'):t('Execution: record what you actually repaid or received. Part payments are fine — the rest stays here until it is settled.')}</p>
+  ${debtList(out,sc,plan,'out')}${debtList(inn,sc,plan,'in')}`}
+function debtList(ds,sc,plan,dir){ds=ds.slice().sort((a,b)=>a.date.localeCompare(b.date));const open=ds.filter(d=>debtLeft(d)>0),done=ds.filter(d=>debtLeft(d)<=0);
+  const row=d=>{const left=debtLeft(d),old=d.kind==='old'||d.kind==='oldin'||daysTo(d.date)<-90,pl=Object.values(D.items).filter(l=>l.kind==='budget'&&(l.debt===d.id||l.rec===d.id)&&l.month===month&&st(l)!=='rejected');
+   return`<div class="item"><div class="t"><div><b>${esc(d.creditor)}</b>${old&&left>0?` <span class="chip no">${t('Old')}</span>`:''}<div class="mut">${esc(t(DEBTK[d.kind]||'Debt'))}${d.what?' · '+esc(d.what):''} · ${fmtD(d.date,{day:'numeric',month:'short',year:'numeric'})}${d.for&&sc==='family'?' · '+esc(nm(d.for)):''}</div>
+   ${(d.payments||[]).length?`<div class="mut">${dir==='in'?t('Received'):t('Paid')}: ${d.payments.map(x=>money(x.amt)+' ('+fmtD(x.date)+')').join(', ')}</div>`:''}${pl.length?`<div class="mut">${dir==='in'?t('Planned to receive in'):t('Planned repayment in')} ${monLabel(month)}: ${money(sum(pl,l=>l.amt))}${pl.some(l=>st(l)==='pending')?' · '+t('awaiting approval'):''}</div>`:''}</div>
+   <div style="text-align:right"><div class="amt">${money(left)}</div><div class="mut">${t('of')} ${money(d.amt)}</div></div></div>
+   <div class="acts">${left>0?(plan?`<button class="sm" data-act="form" data-f="plandebt" data-id="${d.id}" data-dir="${dir}">${t('Plan')}</button>`:`<button class="sm pri" data-act="form" data-f="${dir==='in'?'receive':'paydebt'}" data-id="${d.id}">${dir==='in'?t('Receive'):t('Pay')}</button>`):''}${moreBtn((isAdmin()||d.by===actId)?`<button data-act="deldebt" data-id="${d.id}">${t('Delete')}</button>`:'')}</div></div>`};
+  return sec(dir==='in'?t('Owed to us — money people will pay back'):t('We owe'),(open.length?`<div class="list">${open.map(row).join('')}</div>`:empty(dir==='in'?t('Nobody owes you money. When you lend money or pay for someone who will pay back, it appears here.'):t('No debts. Loans and unpaid services you record appear here until they are fully paid.')))+(done.length?`<details style="margin-top:10px"><summary>${t('Fully settled')} (${done.length})</summary><div class="list" style="margin-top:8px">${done.map(row).join('')}</div></details>`:''),
+   `<button class="sm" data-act="form" data-f="olddebt" data-dir="${dir}">+ ${dir==='in'?t('Add money owed to us'):t('Add a debt')}</button>`)}
 function spendTable(rows){
-  return`<table class="stack"><thead><tr><th>${t('When')}</th><th>${t('Member')}</th><th>${t('Item')}</th><th class="n">${t('Amount')}</th><th>${t('Status')}</th><th>${t('Reason / note')}</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${fmtD(s.date)}${s.time?' · '+esc(s.time):''}</td><td>${esc(nm(s.for||s.by))}</td><td>${esc(spendName(s))}${s.what?' · '+esc(s.what):''}${s.ext?`<div class="mut">${t('Paid by')} ${esc(s.ext.name)}${s.ext.loan?' · '+t('loan'):' · '+t('not family money')}</div>`:''}${s.loan?`<div class="mut">${t('Loan from')} ${esc(s.loan.name)}</div>`:''}${s.meal?`<div class="mut">${esc(mealTxt(s.meal))}</div>`:''}</td><td class="n">${s.dir==='in'?'+':''}${money(s.amt)}</td><td>${s.status==='pending'?chip('pending'):s.status==='rejected'?chip('rejected'):yn(s.followed)}</td><td>${esc([s.reason,s.note].filter(Boolean).join(' · '))}</td><td>${(isAdmin()||(s.by===actId&&(s.status!=='ok'||s.priv||s.personal)))?`<button class="sm link" data-act="delrec" data-c="spend" data-id="${s.id}">${t('Delete')}</button>`:''}</td></tr>`).join('')}</tbody></table>`}
+  return`<table class="stack"><thead><tr><th>${t('When')}</th><th>${t('Member')}</th><th>${t('Item')}</th><th class="n">${t('Amount')}</th><th>${t('Status')}</th><th>${t('Reason / note')}</th><th></th></tr></thead><tbody>${rows.map(s=>`<tr><td>${fmtD(s.date)}${s.time?' · '+esc(s.time):''}</td><td>${esc(nm(s.for||s.by))}</td><td>${esc(spendName(s))}${s.what?' · '+esc(s.what):''}${s.ext?`<div class="mut">${t('Paid by')} ${esc(s.ext.name)}${s.ext.loan?' · '+t('loan'):' · '+t('not family money')}</div>`:''}${s.loan?`<div class="mut">${t('Loan from')} ${esc(s.loan.name)}</div>`:''}${s.forOther?`<div class="mut">${t('For')} ${esc(s.forOther.name)} · ${s.forOther.refund?t('will pay back'):t('no refund')}</div>`:''}${s.meal?`<div class="mut">${esc(mealTxt(s.meal))}</div>`:''}</td><td class="n">${s.dir==='in'?'+':''}${money(s.amt)}</td><td>${s.status==='pending'?chip('pending'):s.status==='rejected'?chip('rejected'):yn(s.followed)}</td><td>${esc([s.reason,s.note].filter(Boolean).join(' · '))}</td><td>${(isAdmin()||(s.by===actId&&(s.status!=='ok'||s.priv||s.personal)))?`<button class="sm link" data-act="delrec" data-c="spend" data-id="${s.id}">${t('Delete')}</button>`:''}</td></tr>`).join('')}</tbody></table>`}
 
 /* ================= GIVING ================= */
 function vGiving(){
@@ -871,7 +892,7 @@ function colChart(labels,series,line,label){
   return`<figure class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label||'')}">${g}</svg><figcaption>${leg}</figcaption></figure>`}
 function donut(parts,label){const tot=sum(parts,x=>x[1]);if(!tot)return'';let a=0,g='';const R0=60,C=2*Math.PI*R0;
   parts.forEach(([l,v,c])=>{if(!v)return;const d=v/tot*C;g+=`<circle r="${R0}" cx="80" cy="80" fill="none" stroke-width="26" style="stroke:${c}" stroke-dasharray="${d} ${C-d}" stroke-dashoffset="${-a}" transform="rotate(-90 80 80)"><title>${esc(l)}: ${esc(money(v))}</title></circle>`;a+=d});
-  return`<figure class="chart donut"><svg viewBox="0 0 160 160" role="img" aria-label="${esc(label||'')}">${g}<text x="80" y="76" text-anchor="middle" class="ax">${t('Total')}</text><text x="80" y="96" text-anchor="middle" class="dv">${kfmt(tot)}</text></svg><figcaption>${parts.filter(x=>x[1]).map(([l,v,c])=>`<span><i style="background:${c}"></i>${esc(l)} · ${pct(v,tot)}% · ${money(v)}</span>`).join('')}</figcaption></figure>`}
+  return`<figure class="chart donut"><svg viewBox="0 0 160 160" role="img" aria-label="${esc(label||'')}">${g}<text x="80" y="76" text-anchor="middle" class="ax">${t('Total')}</text><text x="80" y="96" text-anchor="middle" class="dv" style="font-size:${tot>=1e7?13:16}px">${Math.round(tot).toLocaleString('en-US')}</text></svg><figcaption>${parts.filter(x=>x[1]).map(([l,v,c])=>`<span><i style="background:${c}"></i>${esc(l)} · ${pct(v,tot)}% · ${money(v)}</span>`).join('')}</figcaption></figure>`}
 const MONS=y=>[...Array(12)].map((_,i)=>y+'-'+String(i+1).padStart(2,'0'));
 const monShort=k=>new Date(k+'-15').toLocaleDateString(locale(),{month:'short'});
 function kindOfSpend(s){const l=s.line&&D.items[s.line];if(l)return l.group==='giving'?'Giving':l.dir==='in'?'Income':priOf(l);if(s.dir==='in')return'Income';return GIVC.includes(s.cat)&&!PRI[s.cat]?'Giving':PRI[s.cat]||'Want'}
@@ -913,6 +934,10 @@ async function exportData(f){
   if(rows.length<2)throw new Error(t('There is no data for these choices.'));
   const name=`uchumika-${set}-${g}-${from}_${to}.csv`.replace(/[^a-z0-9._-]/gi,'-');
   await saveFile(name,rows.map(r=>r.map(csvq).join(',')).join('\r\n'));toast(t('Exported')+' '+(rows.length-1)+' '+t('rows'))}
+async function saveBlob(name,blob,mime){
+  if(Capacitor.isNativePlatform()){const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=rej;r.readAsDataURL(blob)});
+    const r=await Filesystem.writeFile({path:name,data:b64,directory:Directory.Cache});await Share.share({title:name,files:[r.uri],dialogTitle:t('Save or send the file')});return}
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),8000)}
 async function saveFile(name,text){const data='\ufeff'+text;
   if(Capacitor.isNativePlatform()){const r=await Filesystem.writeFile({path:name,data,directory:Directory.Cache,encoding:Encoding.UTF8});await Share.share({title:name,files:[r.uri],dialogTitle:t('Save or send the file')});return}
   const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000)}
@@ -920,11 +945,39 @@ async function saveFile(name,text){const data='\ufeff'+text;
 /* ================= REPORTS ================= */
 function bars(rows,fmt,color){const mx=Math.max(1,...rows.map(r=>Math.max(r[1],r[2]||0)));
   return rows.map(([l,v,v2])=>`<div class="hbar"><span>${esc(l)}</span><div class="tr" style="flex-direction:column;height:${v2!=null?18:12}px;gap:2px;background:none">${v2!=null?`<i style="width:${v2/mx*100}%;background:var(--line);height:8px;border-radius:4px"></i>`:''}<i style="width:${v/mx*100}%;background:${color||'var(--teal)'};height:${v2!=null?8:12}px;border-radius:4px"></i></div><span>${fmt(v)}${v2!=null?' / '+fmt(v2):''}</span></div>`).join('')}
+const catOf=s=>{const l=s.line&&D.items[s.line];return l?catLabel(l):isOther(s.cat)&&s.catOther?s.catOther:t(s.cat||'Other')};
+initInsights({t,money,monLabel,fmtD,today,nm,range,keyOf,shiftPeriod,pd,ymd,addDays,daysTo,sum,uniq,members,actUnits,inter,isOther,PRI,spendVisible,kindOfSpend,items,st,lineSpent,debtLeft,itemTitle,spendName,catOf,
+  get D(){return D},get actId(){return actId},get fam(){return fam}});
+const insWhose=()=>{const famOK=isAdmin()||acc('reports');const w=ui.ins.whose;if(w==='me'||(famOK&&(w==='family'||D.members[w])))return w;return famOK&&famSp('budget')?'family':'me'};
+const insF=()=>({R:presetRange(ui.ins.p,month,ui.ins.from,ui.ins.to),whose:insWhose(),type:ui.ins.type,cat:ui.ins.cat,unplanned:ui.ins.unplanned});
+function vInsights(){
+  const famOK=isAdmin()||acc('reports'),F=insF(),A=analyze(F),I=ui.ins;
+  const whoOpts=[...(famOK?[['family',t('The family')]]:[]),['me',t('My personal money')],...(famOK?members().filter(m=>m.id!==actId).map(m=>[m.id,m.name]):[])];
+  const catsAll=uniq(spendVisible().filter(x=>x.date>=F.R[0]&&x.date<=F.R[1]).map(catOf)).sort();
+  const kb=(l,v,neg)=>`<div class="fig"><span class="mut">${l}</span><b class="${neg?'neg':''}">${v}</b></div>`;
+  return`<div class="sec card filters"><div class="row">
+   <label class="inline">${t('Period')} <select data-act-change="insp">${[['month',monLabel(month)],['last',t('Last month')],['quarter',t('This quarter')],['ytd',t('This year so far')],['year',t('Whole year')+' '+month.slice(0,4)],['custom',t('Choose dates')]].map(([k,l])=>opt(k,l,I.p===k)).join('')}</select></label>
+   ${I.p==='custom'?`<label class="inline">${t('From')} <input type="date" data-act-change="insfrom" value="${esc(I.from||F.R[0])}"></label><label class="inline">${t('To')} <input type="date" data-act-change="insto" value="${esc(I.to||F.R[1])}"></label>`:''}
+   <label class="inline">${t('Whose')} <select data-act-change="inswho">${whoOpts.map(([k,l])=>opt(k,l,F.whose===k)).join('')}</select></label>
+   <label class="inline">${t('Type')} <select data-act-change="instype">${[['all',t('All')],['Income',t('Income')],['Need',t('Needs')],['Want',t('Wants')],['Saving',t('Savings')],['Giving',t('Giving')]].map(([k,l])=>opt(k,l,I.type===k)).join('')}</select></label>
+   <label class="inline">${t('Category')} <select data-act-change="inscat">${opt('all',t('All'))}${catsAll.map(c=>opt(c,c,I.cat===c)).join('')}</select></label>
+   <label class="inline chk2"><input type="checkbox" data-act-change="insunpl" ${I.unplanned?'checked':''}> ${t('Only unplanned')}</label></div>
+   <div class="row" style="margin-top:10px"><button class="pri" data-act="form" data-f="pdf" data-id="view">⬇ ${t('Download this report (PDF)')}</button>${famOK&&famSp('budget')?`<button data-act="form" data-f="pdf" data-id="family">⬇ ${t('Full family report for the review (PDF)')}</button>`:''}<button data-act="form" data-f="pdf" data-id="me">⬇ ${t('My own report (PDF)')}</button></div></div>
+  <div class="sec figs">${kb(t('Money in'),money(A.tIn))}${kb(t('Money out'),money(A.tOut))}${kb(t('Saved'),money(A.tSaved))}${kb(t('Balance'),money(A.tIn-A.tOut),A.tIn-A.tOut<0)}${kb(t('Savings rate'),A.tEarned?pct(A.tSaved,A.tEarned)+'%':'—')}${kb(t('Budget used'),pct(A.tOut,A.pOut)+'%',A.pOut&&A.tOut>A.pOut)}</div>
+  ${A.loansIn||A.repaidToUs||A.extGift?`<p class="sec mut">${[A.loansIn?t('Money in includes borrowed money')+': '+money(A.loansIn):'',A.repaidToUs?t('Money paid back to us')+': '+money(A.repaidToUs):'',A.extGift?t('Paid for us by people outside the family (not our money)')+': '+money(A.extGift):''].filter(Boolean).join(' · ')}</p>`:''}
+  ${sec(t('Where money may be leaking'),A.leaks.length?`<div class="list">${A.leaks.map(l=>`<div class="item leak"><div class="t"><div><b>${esc(l.title)}</b><div class="mut">${esc(l.detail)}</div></div><div class="amt">${money(l.amt)}</div></div></div>`).join('')}</div>`:empty(t('No leaks found in this period. Well done.')))}
+  ${sec(t('Suggestions to cut costs and save more'),`<ul class="steps">${(A.sug.length?A.sug:[t('Keep recording every spending so the family sees where the money goes.')]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`)}
+  ${sec(t('Where the money goes'),A.cats.length?`<div class="card">${bars(A.cats.slice(0,12),money)}</div>`:empty(t('No spending recorded.')))}
+  ${A.tSpend?sec(t('Needs, wants and savings'),`<div class="card">${donut([[t('Needs'),A.needs,'var(--teal)'],[t('Wants'),A.wants,'var(--amb)'],[t('Savings'),A.tSaved,'var(--ok)'],[t('Giving'),A.tGive,'var(--plum)']],t('Spending by type'))}</div>`):''}
+  ${sec(t('Highest spending'),A.top.length?spendTable(A.top):empty(t('No spending recorded.')))}
+  ${A.owe.length||A.recv.length?sec(t('Debts and money owed to us'),`<div class="figs">${kb(t('We owe'),money(A.tOwe),A.tOwe>0)}${kb(t('Owed to us'),money(A.tRecv))}</div><p class="mut">${[...A.owe.map(d=>t('We owe')+' '+d.creditor+' '+money(debtLeft(d))),...A.recv.map(d=>d.creditor+' '+t('owes us')+' '+money(debtLeft(d)))].map(esc).join(' · ')}</p>`):''}
+  ${A.rec.length?sec(t('All records in this view')+' ('+A.rec.length+')',`<details><summary>${t('Show')}</summary>${spendTable(A.rec.slice().sort((a,b)=>b.date.localeCompare(a.date)))}</details>`):''}`}
 function vReports(){
-  const famOK=isAdmin()||acc('reports');const part=famOK?ui.repPart:'personal';
-  const parts=[['personal',t('My report')],...(famOK?[['family',t('Family')],['member',t('A member')]]:[]),['ach',t('Activities')]];
+  const famOK=isAdmin()||acc('reports');const part=ui.repPart==='personal'&&!ui.repSet?'insights':(famOK||['insights','personal','ach'].includes(ui.repPart)?ui.repPart:'insights');
+  const parts=[['insights',t('Money insights')],['personal',t('My report')],...(famOK?[['family',t('Family')],['member',t('A member')]]:[]),['ach',t('Activities')]];
   let body='';
-  if(part==='personal')body=personalReport(actId,true);
+  if(part==='insights')body=vInsights();
+  else if(part==='personal')body=personalReport(actId,true);
   else if(part==='member'){const who=ui.repWho&&D.members[ui.repWho]?ui.repWho:(members().find(m=>m.id!==actId)||{}).id;
     body=`<div class="sec"><label class="inline">${t('Member')} <select data-act-change="repwho">${members().filter(m=>m.id!==actId).map(m=>opt(m.id,m.name,m.id===who)).join('')}</select></label></div>`+(who?personalReport(who,false):'')}
   else if(part==='ach')body=vAch();
@@ -1132,22 +1185,26 @@ const FORMS={
   ${famSp(k)&&perSp(k)?`<label>${t('Family or personal?')}<select name="personal">${opt('0',t('Family'),sp0==='family')}${opt('1',t('Personal'),sp0==='personal')}</select></label>`:`<input type="hidden" name="personal" value="${sp0==='personal'?1:0}">`}
   ${inc?'':`<label class="whybox">${t('Why was this not in the plan?')}<input name="reason" maxlength="200"></label>`}</div>
   ${inc?`<label class="chk"><input type="checkbox" name="isloan" value="1" data-tog="loanbox"> ${t('This money is a loan — it must be paid back')}</label>
-  <div class="loanbox" hidden><label>${t('Lent by (name)')}<input name="lender" maxlength="80"></label></div>`
+  <div class="loanbox" hidden><label>${t('Lent by (name)')}<input name="lender" maxlength="80" list="people" autocomplete="off"></label></div>`
   :sv?'':`<label class="chk"><input type="checkbox" name="ext" value="1" data-tog="extbox"> ${t('Paid by someone outside the family')}</label>
-  <div class="extbox" hidden><label>${t('Who paid (name)')}<input name="extName" maxlength="80"></label><label class="chk"><input type="checkbox" name="loan" value="1"> ${t('It is a loan — we must pay it back')}</label><p class="mut">${t('Family money is not used now. A loan is listed under Debts until it is paid back.')}</p></div>`}
+  <div class="extbox" hidden><label>${t('Who paid (name)')}<input name="extName" maxlength="80" list="people" autocomplete="off"></label><label class="chk"><input type="checkbox" name="loan" value="1"> ${t('It is a loan — we must pay it back')}</label><p class="mut">${t('Family money is not used now. A loan is listed under Debts until it is paid back.')}</p></div>
+  ${giving?'':`<label class="chk"><input type="checkbox" name="forO" value="1" data-tog="forobox"> ${t('Spent on someone outside the family')}</label>
+  <div class="forobox" hidden><label>${t('For whom (name)')}<input name="forName" maxlength="80" list="people" autocomplete="off"></label><label>${t('Will they pay it back?')}<select name="refund">${opt('1',t('Yes — they will pay it back'))}${opt('0',t('No — it is support, they will not refund'))}</select></label></div>`}`}
   <label>${t('Note (optional)')}<input name="note" maxlength="120"></label>
   ${inc?'':`<p class="mut">${t('Spending above what is left in the budget, or outside the plan, waits for the heads’ approval.')}</p>`}`},
-  check:f=>{const ext=f.get('ext')==='1';if(ext&&!String(f.get('extName')||'').trim())return t('Write the name of the person who paid.');if(f.get('isloan')==='1'&&!String(f.get('lender')||'').trim())return t('Write the name of the person who lent the money.');
+  check:f=>{const ext=f.get('ext')==='1';if(ext&&!String(f.get('extName')||'').trim())return t('Write the name of the person who paid.');if(f.get('forO')==='1'&&!String(f.get('forName')||'').trim())return t('Write the name of the person the money was spent on.');if(f.get('isloan')==='1'&&!String(f.get('lender')||'').trim())return t('Write the name of the person who lent the money.');
    if(f.get('dir')!=='in'&&!ext&&!f.get('line')&&!String(f.get('reason')||'').trim())return t('Please write why this spending was not in the plan.');if(!f.get('line')&&isOther(f.get('cat'))&&!f.get('cat_o')?.trim())return t('Please describe the “Other” category.')},
   save:async f=>{const line=f.get('line'),l=D.items[line],amt=+f.get('amt'),dir=f.get('dir');
    const o={id:uid(),by:actId,for:f.get('for')||actId,ts:Date.now(),dir,date:f.get('date'),time:f.get('time')||'',what:(f.get('what')||'').trim(),amt,line,cat:l?l.cat:f.get('cat'),catOther:l?l.catOther||'':(f.get('cat_o')||'').trim(),personal:l?l.scope==='personal':f.get('personal')==='1',followed:!!line,reason:String(f.get('reason')||'').trim(),note:f.get('note').trim()};
    o.priv=l?!!l.priv:(o.personal&&privFor(o.for));
    if(f.get('ext')==='1')o.ext={name:String(f.get('extName')).trim(),loan:f.get('loan')==='1'};
    if(f.get('isloan')==='1')o.loan={name:String(f.get('lender')).trim()};
+   if(f.get('forO')==='1')o.forOther={name:String(f.get('forName')).trim(),refund:f.get('refund')==='1'};
    o.status='ok';if(dir!=='in'&&!isAdmin()&&!o.ext&&!o.priv){if(!l)o.status='pending';else if(amt>l.amt-lineSpent(l)){o.status='pending';o.over=amt-(l.amt-lineSpent(l))}}
    await put('spend',o.id,o);
    const debt=(o.ext&&o.ext.loan)?{kind:'loan',creditor:o.ext.name}:o.loan?{kind:'money',creditor:o.loan.name}:null;
    if(debt)await addDebt({...debt,amt,date:o.date,what:o.what||spendName(o),line:o.dir==='in'?'':line,personal:o.personal,for:o.for,priv:o.priv,spend:o.id});
+   if(o.forOther?.refund)await addDebt({dir:'in',kind:'spentfor',creditor:o.forOther.name,amt,date:o.date,what:o.what||spendName(o),personal:o.personal,for:o.for,priv:o.priv,spend:o.id});
    if(o.status==='pending')toast(t('Sent to the heads for approval.'));else if(debt)toast(t('Added to Debts until it is paid back.'))}},
  log:{t:()=>t('Record activity'),h:id=>{const a=D.items[id];const opts=items('activity').filter(x=>st(x)==='approved'&&(isAdmin()||(x.resp||[]).includes(actId)||effResp(x,today()).includes(actId)));
    const v=a||opts[0];if(!v)return`<p class="mut">${t('There are no approved activities for you right now.')}</p>`;return`
@@ -1155,7 +1212,7 @@ const FORMS={
   <div class="two"><label>${t('Date')}<input type="date" name="date" required value="${today()}"></label>${isAdmin()?`<label>${t('Done by')}<select name="for">${memberOpts(effResp(v,today())[0]||actId)}</select></label>`:''}</div>
   <div id="logInput">${logInput(v)}</div>
   <label>${t('Who did it?')}<select name="how" data-showsel="howbox">${opt('self',t('The person responsible'))}${opt('helped',t('Someone outside the family helped (free)'))}${opt('paid',t('We paid someone else to do it'))}</select></label>
-  <div class="howbox" data-v="helped paid" hidden><label>${t('Name of the person who did it')}<input name="helper" maxlength="80"></label></div>
+  <div class="howbox" data-v="helped paid" hidden><label>${t('Name of the person who did it')}<input name="helper" maxlength="80" list="people" autocomplete="off"></label></div>
   <div class="howbox" data-v="paid" hidden><div class="two"><label>${t('Amount')} (${cur()})<input type="text" data-money name="hAmt" min="0" step="any" inputmode="decimal"></label><label>${t('Payment')}<select name="hPay">${opt('now',t('Paid now'))}${opt('owed',t('Not yet paid — we owe them'))}</select></label></div>
    <label>${t('Was it in the budget?')}<select name="hLine" id="hLine">${helpLines(v)}</select></label></div>
   <label>${t('Note — and the reason if not done')}<textarea name="note" maxlength="300"></textarea></label>`},
@@ -1234,7 +1291,7 @@ const FORMS={
   save:async f=>{const o={id:uid(),cat:f.get('cat'),name:f.get('name').trim(),qty:+f.get('qty')||0,unit:f.get('unit'),reason:f.get('reason').trim(),by:actId,status:'open',ts:Date.now()};await put('requests',o.id,o);toast(t('Request sent.'))}},
  member:{t:id=>id?t('Edit member'):t('Add family member'),h:id=>{const v=D.members[id]||{pos:'Mother',access:defAccess('Mother')};return`
   <label>${t('Name')}<input name="name" required maxlength="60" value="${esc(v.name)}"></label>
-  ${otherSel(t('Position'),'pos',POS,v.pos,v.posOther)}
+  ${otherSel(t('Position'),'pos',listOf('pos','family',v.pos),v.pos,v.posOther,true,isAdmin()?'pos':'')}
   ${v.head?'':`<label>${t('Does this person have their own phone and sign-in?')}<select name="inactive" data-toggle-inactive="1">${opt('0',t('Yes — active member'),!v.inactive)}${opt('1',t('No — inactive (e.g. young child)'),!!v.inactive)}</select></label>`}
   <div class="actbox" ${v.inactive?'hidden':''}><label>${t('Email — this becomes their username')}<input type="email" name="email" maxlength="120" value="${esc(v.email)}" ${v.uid&&!v.head?'readonly':''}></label>
   ${v.head?'':`<label>${t('Spaces this person gets in each tab')}</label><div class="sptab">${SPACE_TABS.map(k=>`<label class="mrow"><span>${t(SPACEN[k])}</span><select name="sp_${k}">${['none','family','personal','both'].map(x=>opt(x,t(spTxt[x]),(id?spaceOfM(v,k):defSpaces(v.pos)[k])===x)).join('')}</select></label>`).join('')}</div>
@@ -1295,25 +1352,50 @@ const FORMS={
   <div class="two"><label>${t('From')}<input type="date" name="from" required value="${y}-01-01"></label><label>${t('To')}<input type="date" name="to" required value="${y}-12-31"></label></div>
   <label>${t('Whose data')}<select name="who">${famOK?opt('family',t('The family'))+opt('all',t('Family and all members'))+members().map(m=>opt(m.id,m.name)).join(''):opt(actId,nm(actId))}</select></label>
   <p class="mut">${t('The file is a CSV table that opens in Excel, Google Sheets, Stata or SPSS. Amounts are in')} ${cur()}.</p>`},save:async f=>exportData(f),ok:()=>t('Export')},
- olddebt:{t:()=>t('Add a debt'),h:()=>{const sc=scopeFor('budget');return`<p class="mut">${t('Record money still owed — for example an old loan from before using Uchumika. It stays under Debts until it is fully paid.')}</p>
+ olddebt:{t:(i,o={})=>o.dir==='in'?t('Add money owed to us'):t('Add a debt'),h:(i,o={})=>{const sc=scopeFor('budget'),inn=o.dir==='in';return`<input type="hidden" name="dir" value="${inn?'in':'out'}">
+  <p class="mut">${inn?t('Record money someone outside the family owes you — for example money they borrowed. It stays under Debts until they have paid it all back.'):t('Record money still owed — for example an old loan from before using Uchumika. It stays under Debts until it is fully paid.')}</p>
   ${scopeSel(sc,sc==='personal'?pwho():'','budget')}
-  <label>${t('Owed to (name)')}<input name="creditor" required maxlength="80"></label>
-  <div class="two"><label>${t('Amount still owed')} (${cur()})<input type="text" data-money name="amt" min="0" step="any" inputmode="decimal" required></label><label>${t('Date of the debt')}<input type="date" name="date" required value="${today()}"></label></div>
+  <label>${inn?t('Owed by (name)'):t('Owed to (name)')}<input name="creditor" required maxlength="80" list="people" autocomplete="off"></label>
+  <div class="two"><label>${t('Amount still owed')} (${cur()})<input type="text" data-money name="amt" inputmode="decimal" required></label><label>${t('Date')}<input type="date" name="date" required value="${today()}"></label></div>
   <label>${t('What it was for')}<input name="what" maxlength="80"></label>
-  <label class="chk"><input type="checkbox" name="old" value="1" checked> ${t('This is an old debt')}</label>`},
-  save:async f=>{const sc=f.get('scope')||'family',owner=sc==='personal'?(f.get('owner')||actId):'';if(!(+f.get('amt')>0))throw new Error(t('Enter the amount.'));
-   await addDebt({kind:f.get('old')==='1'?'old':'loan',creditor:f.get('creditor').trim(),amt:+f.get('amt'),date:f.get('date'),what:f.get('what').trim(),personal:sc==='personal',for:sc==='personal'?owner:actId,priv:sc==='personal'&&privFor(owner)})}},
- plandebt:{t:()=>t('Plan debt repayment'),h:()=>{const sc=scopeFor('budget'),who=sc==='personal'?pwho():null;const ds=debtsFor(sc,who).filter(d=>debtLeft(d)>0);
-   if(!ds.length)return noDebts();const later=laterMonths(month);
-   return`<p class="mut">${t('Set aside money in this month’s budget to pay back a debt. It is added as a “Debt repayment” spending line.')}</p>
-  <label>${t('Debt')}<select name="debt">${ds.map(d=>opt(d.id,d.creditor+' · '+t('left')+' '+money(debtLeft(d))+(d.what?' · '+d.what:''))).join('')}</select></label>
-  <label>${t('Amount to repay in')} ${monLabel(month)} (${cur()})<input type="text" data-money name="amt" inputmode="decimal" required></label>
+  <label class="chk"><input type="checkbox" name="old" value="1"> ${t('This is an old debt')}</label>`},
+  save:async f=>{const sc=f.get('scope')||'family',owner=sc==='personal'?(f.get('owner')||actId):'',inn=f.get('dir')==='in';if(!(+f.get('amt')>0))throw new Error(t('Enter the amount.'));
+   await addDebt({dir:inn?'in':'out',kind:inn?(f.get('old')==='1'?'oldin':'lent'):(f.get('old')==='1'?'old':'loan'),creditor:f.get('creditor').trim(),amt:+f.get('amt'),date:f.get('date'),what:f.get('what').trim(),personal:sc==='personal',for:sc==='personal'?owner:actId,priv:sc==='personal'&&privFor(owner)})}},
+ plandebt:{t:(i,o={})=>o.dir==='in'||(i&&D.debts[i]?.dir==='in')?t('Plan money to receive back'):t('Plan debt repayment'),h:(id,o={})=>{const d0=D.debts[id],dir=d0?dirOf(d0):o.dir==='in'?'in':'out',sc=scopeFor('budget'),who=sc==='personal'?pwho():null;const ds=debtsFor(sc,who,dir).filter(d=>debtLeft(d)>0);
+   if(!ds.length)return noDebts(dir);const later=laterMonths(month);
+   return`<p class="mut">${dir==='in'?t('Add the money you expect someone to pay back this month to the planned income (“Repayment from others”).'):t('Set aside money in this month’s budget to pay back a debt. It is added as a “Debt repayment” spending line.')}</p>
+  <label>${dir==='in'?t('Who will pay back'):t('Debt')}<select name="debt">${ds.map(d=>opt(d.id,d.creditor+' · '+t('left')+' '+money(debtLeft(d))+(d.what?' · '+d.what:''),d.id===id)).join('')}</select></label>
+  <label>${dir==='in'?t('Amount expected in'):t('Amount to repay in')} ${monLabel(month)} (${cur()})<input type="text" data-money name="amt" inputmode="decimal" required value="${d0?debtLeft(d0):''}"></label>
   ${later.length?`<label class="chk"><input type="checkbox" name="rpt" value="1"> ${t('Repeat every month until')} ${monLabel(later.at(-1))}</label>`:''}`},
-  save:async f=>{const d=D.debts[f.get('debt')];if(!d)throw new Error(t('Choose a debt.'));const amt=+f.get('amt');if(!(amt>0))throw new Error(t('Enter the amount.'));
-   const personal=d.scope==='personal',pv=!!d.priv,base={kind:'budget',by:actId,group:'general',dir:'out',cat:'Debt repayment',catOther:'',pri:'Need',desc:t('Repay')+' '+d.creditor,amt,debt:d.id,scope:personal?'personal':'family',owner:personal?d.owner:'',payer:'',earner:'',member:'',aud:'all',priv:pv,status:pv||isAdmin()?'approved':'pending'};
+  save:async f=>{const d=D.debts[f.get('debt')];if(!d)throw new Error(t('Choose a debt.'));const amt=+f.get('amt');if(!(amt>0))throw new Error(t('Enter the amount.'));const inn=dirOf(d)==='in';
+   const personal=d.scope==='personal',pv=!!d.priv,base={kind:'budget',by:actId,group:'general',dir:inn?'in':'out',cat:inn?'Repayment from others':'Debt repayment',catOther:'',pri:inn?'':'Need',desc:(inn?t('Repayment from'):t('Repay'))+' '+d.creditor,amt,[inn?'rec':'debt']:d.id,scope:personal?'personal':'family',owner:personal?d.owner:'',payer:'',earner:'',member:'',aud:'all',priv:pv,status:pv||isAdmin()?'approved':'pending'};
    const ms=[month,...(f.get('rpt')==='1'?laterMonths(month):[])],series=ms.length>1?uid():'';
    for(const m of ms){const id=uid();await put('items',id,{...base,id,month:m,ts:Date.now(),series})}
    if(base.status==='pending')toast(t('Sent to the heads for approval.'))}},
+ receive:{t:()=>t('Receive money back'),h:id=>{const sc=scopeFor('budget'),who=sc==='personal'?pwho():null;const ds=debtsFor(sc,who,'in').filter(d=>debtLeft(d)>0);const d0=D.debts[id]||ds[0];
+   if(!d0)return noDebts('in');const nowT=new Date().toTimeString().slice(0,5),dd=today().slice(0,7)===month?today():month+'-01';
+   return`<label>${t('Who is paying back')}<select name="debt" data-act-change="recpick">${ds.map(d=>opt(d.id,d.creditor+' · '+t('left')+' '+money(debtLeft(d))+(d.what?' · '+d.what:''),d.id===d0.id)).join('')}</select></label>
+  <div class="two"><label>${t('Amount received')} (${cur()})<input type="text" data-money name="amt" inputmode="decimal" required value="${debtLeft(d0)}"></label><label>${t('Date')}<input type="date" name="date" required value="${dd}"></label></div>
+  <label>${t('Time')}<input type="time" name="time" value="${nowT}"></label>
+  <label>${t('Income line')}<select name="line" id="recLine">${recLines(d0,sc)}</select></label>
+  <p class="mut">${t('If this does not clear what they owe, the rest stays under Debts until it is fully paid back.')}</p>`},
+  save:async f=>{const d=D.debts[f.get('debt')];if(!d)throw new Error(t('Choose a debt.'));const amt=+f.get('amt'),left=debtLeft(d);if(!(amt>0))throw new Error(t('Enter the amount.'));if(amt>left+1e-6)throw new Error(t('That is more than what is left')+': '+money(left));
+   const line=f.get('line'),l=D.items[line],personal=d.scope==='personal';
+   const sp={id:uid(),by:actId,for:isAdmin()?(d.for||actId):actId,ts:Date.now(),dir:'in',date:f.get('date'),time:f.get('time')||'',what:t('Paid back by')+' '+d.creditor,amt,line:line||'',cat:l?l.cat:'Repayment from others',catOther:'',personal,followed:!!l,reason:'',note:d.what||'',rec:d.id,priv:!!d.priv,status:'ok'};
+   await put('spend',sp.id,sp);await put('debts',d.id,{...d,payments:[...(d.payments||[]),{id:sp.id,amt,date:sp.date}]});
+   toast(left-amt<=0?t('Fully paid back.'):t('Received. Still owed to you')+': '+money(left-amt))}},
+ lend:{t:()=>t('Lend money'),h:()=>{const sc=scopeFor('budget'),nowT=new Date().toTimeString().slice(0,5),dd=today().slice(0,7)===month?today():month+'-01';return`
+  <input type="hidden" name="scope" value="${sc}">
+  <label>${t('Lent to (name)')}<input name="person" required maxlength="80" list="people" autocomplete="off"></label>
+  <div class="two"><label>${t('Amount')} (${cur()})<input type="text" data-money name="amt" inputmode="decimal" required></label><label>${t('Date')}<input type="date" name="date" required value="${dd}"></label></div>
+  <label>${t('Time')}<input type="time" name="time" value="${nowT}"></label>
+  <label>${t('Taken from budget line')}<select name="line">${buyLines(sc)}</select></label>
+  <label>${t('Note (optional)')}<input name="note" maxlength="120"></label>
+  <p class="mut">${t('The money goes out now and is listed under “Owed to us” until it is paid back.')}</p>`},
+  save:async f=>{const amt=+f.get('amt');if(!(amt>0))throw new Error(t('Enter the amount.'));const name=f.get('person').trim(),line=f.get('line'),l=D.items[line],personal=l?l.scope==='personal':f.get('scope')==='personal';
+   const sp={id:uid(),by:actId,for:actId,ts:Date.now(),dir:'out',date:f.get('date'),time:f.get('time')||'',what:t('Lent to')+' '+name,amt,line:line||'',cat:l?l.cat:'Money lent to others',catOther:'',personal,followed:!!l,reason:l?'':t('Money lent'),note:f.get('note').trim(),forOther:{name,refund:true,lend:true},priv:l?!!l.priv:(personal&&privFor(actId)),status:'ok'};
+   if(!isAdmin()&&!sp.priv&&(!l||amt>l.amt-lineSpent(l)))sp.status='pending';await put('spend',sp.id,sp);
+   await addDebt({dir:'in',kind:'lent',creditor:name,amt,date:sp.date,what:sp.note,personal,for:actId,priv:sp.priv,spend:sp.id});if(sp.status==='pending')toast(t('Sent to the heads for approval.'))}},
  paydebt:{t:()=>t('Repay a debt'),h:id=>{const sc=scopeFor('budget'),who=sc==='personal'?pwho():null;const ds=debtsFor(sc,who).filter(d=>debtLeft(d)>0);const d0=D.debts[id]||ds[0];
    if(!d0)return noDebts();const nowT=new Date().toTimeString().slice(0,5),dd=today().slice(0,7)===month?today():month+'-01';
    return`<label>${t('Debt')}<select name="debt" data-act-change="debtpick">${ds.map(d=>opt(d.id,d.creditor+' · '+t('left')+' '+money(debtLeft(d))+(d.what?' · '+d.what:''),d.id===d0.id)).join('')}</select></label>
@@ -1327,11 +1409,25 @@ const FORMS={
    if(!isAdmin()&&!sp.priv&&(!l||amt>l.amt-lineSpent(l)))sp.status='pending';
    await put('spend',sp.id,sp);await put('debts',d.id,{...d,payments:[...(d.payments||[]),{id:sp.id,amt,date:sp.date}]});
    toast(sp.status==='pending'?t('Sent to the heads for approval.'):left-amt<=0?t('The debt is fully paid.'):t('Paid. Still owed')+': '+money(left-amt))}},
+ pdf:{t:k=>k==='family'?t('Full family report (PDF)'):k==='me'?t('My own report (PDF)'):t('Download this report (PDF)'),h:k=>{const fam_=k==='family';return`
+  <p class="mut">${fam_?t('A complete report for the family review: money in and out, where the money goes, leaks, highest spending, debts, goals and suggestions — with suggestions for each member at the end.'):k==='me'?t('Your own report: your personal money, where it goes, leaks and suggestions, and your tasks.'):t('The report with the filters you chose on the screen.')}</p>
+  ${k!=='view'?`<label>${t('Period')}<select name="p">${[['month',monLabel(month)],['last',t('Last month')],['quarter',t('This quarter')],['ytd',t('This year so far')],['year',t('Whole year')+' '+month.slice(0,4)]].map(([x,l])=>opt(x,l,x===(ui.ins.p==='custom'?'month':ui.ins.p))).join('')}</select></label>`:''}
+  ${fam_?`<label>${t('Notes from the household head (optional)')}<textarea name="headNote" maxlength="2000"></textarea></label>
+  <label>${t('Your suggestions for each member (optional — the app adds its own too)')}</label>${members().map(m=>`<label>${esc(m.name)}<textarea name="mn_${m.id}" maxlength="600" rows="2"></textarea></label>`).join('')}`:''}`},
+  save:async(f,k)=>{let F;
+   if(k==='view')F=insF();else F={R:presetRange(f.get('p'),month),whose:k==='me'?'me':'family',type:'all',cat:'all',unplanned:false};
+   const A=analyze(F),opts={title:k==='family'?(fam?.name?fam.name+' — ':'')+t('Family money report'):k==='me'?nm(actId)+' — '+t('Personal report'):t('Money report')+' — '+(F.whose==='family'?t('The family'):F.whose==='me'?nm(actId):nm(F.whose)),byMember:F.whose==='family'};
+   if(k==='view'){const fl=[];if(F.type!=='all')fl.push(t(F.type));if(F.cat!=='all')fl.push(F.cat);if(F.unplanned)fl.push(t('Only unplanned'));opts.filters=fl.join(', ')}
+   const gl=items('goal').filter(g=>st(g)==='approved'&&inter(gRange(g),F.R)&&(F.whose==='family'?g.scope!=='personal':g.scope==='personal'&&g.owner===actId));
+   opts.goals=gl.map(g=>[g.title,fmtD(g.end,{day:'numeric',month:'short',year:'numeric'}),Math.round(goalProgress(g)*100)+'%'+(g.score?' · '+t('review')+' '+g.score.pct+'%':'')]);
+   if(k==='family'){opts.headNote=String(f.get('headNote')||'').trim();opts.members=members().map(m=>({...memberInsights(m.id,F.R),note:String(f.get('mn_'+m.id)||'').trim()}));
+     opts.discuss=[...A.leaks.slice(0,4).map(l=>l.title+' ('+money(l.amt)+')'),...A.over.slice(0,3).map(x=>t('Over budget')+': '+itemTitle(x.l)),A.tOwe?t('How to pay the debts')+' ('+money(A.tOwe)+')':'',A.tRecv?t('Follow up money owed to us')+' ('+money(A.tRecv)+')':'',t('Savings target for next month'),t('Next month’s plan and who does what')].filter(Boolean)}
+   const blob=await makePdf(A,opts);const name=('uchumika-'+(k==='family'?'family':k==='me'?'my':'money')+'-report-'+F.R[0]+'_'+F.R[1]+'.pdf');await saveBlob(name,blob,'application/pdf');toast(t('Report ready')+': '+name)}},
  menu:{t:()=>t('Actions'),noSave:true,h:k=>`<div class="menu">${MENUS[k]||''}</div>`},
  confirm:{t:a=>a.t,h:a=>`<p>${esc(a.msg)}</p>`,save:async(f,a)=>a.run(),ok:a=>a.ok||t('Confirm')}
 };
 /* bought meals: what each person (and each guest) costs */
-const guestRow=(g={})=>`<div class="indrow g2"><input name="g_name" maxlength="60" placeholder="${t('Guest name')}" value="${esc(g.name)}"><input name="g_amt" type="text" data-money min="0" step="any" inputmode="decimal" placeholder="${t('Amount')}" value="${esc(g.amt)}"></div>`;
+const guestRow=(g={})=>`<div class="indrow g2"><input name="g_name" maxlength="60" list="people" autocomplete="off" placeholder="${t('Guest name')}" value="${esc(g.name)}"><input name="g_amt" type="text" data-money min="0" step="any" inputmode="decimal" placeholder="${t('Amount')}" value="${esc(g.amt)}"></div>`;
 function mealBuyFields(b,scope,owner,label){b=b||{};const ms=scope==='personal'?[D.members[owner||actId]].filter(Boolean):activeMembers();
   return`<p class="mut" style="margin:6px 0 2px">${label} (${cur()})</p><div class="mrows">${ms.map(m=>`<label class="mrow"><span>${esc(m.name)}</span><input type="text" data-money name="mb_${m.id}" min="0" step="any" inputmode="decimal" value="${b.per?.[m.id]??''}"></label>`).join('')}</div>
   <label>${t('Guests (not family members) paid for')}</label><div id="guests">${(b.guests?.length?b.guests:[{}]).map(guestRow).join('')}</div><button type="button" class="sm" data-act="addguest">+ ${t('Add a guest')}</button>
@@ -1352,7 +1448,9 @@ async function syncActBudget(a){const lines=Object.values(D.items).filter(x=>x.k
   for(const m of want){if(phase(m)!=='planning')continue;const old=lines.find(l=>l.month===m);if(old&&!isAdmin()&&old.by!==actId&&!old.priv)continue;
     const l={...(old||{}),kind:'budget',id:old?.id||uid(),by:old?.by||actId,ts:old?.ts||Date.now(),group:'general',dir:'out',month:m,cat:a.budget.cat,catOther:'',pri:PRI[a.budget.cat]==='Want'?'Want':'Need',desc:t('Activity')+': '+a.title,amt:a.budget.amt,act:a.id,scope:a.scope||'family',owner:a.owner||'',payer:'',earner:'',member:'',aud:'all',priv:!!a.priv,status:a.priv||a.status==='approved'?'approved':'pending'};
     await put('items',l.id,l)}}
-const noDebts=()=>`<p class="mut">${t('No open debts.')}</p><button type="button" class="sm" data-act="debtadd">+ ${t('Add a debt')}</button>`;
+const noDebts=(dir='out')=>`<p class="mut">${dir==='in'?t('Nobody owes you money right now.'):t('No open debts.')}</p><button type="button" class="sm" data-act="debtadd" data-dir="${dir}">+ ${dir==='in'?t('Add money owed to us'):t('Add a debt')}</button>`;
+const recLines=(d,sc)=>{const ls=items('budget').filter(l=>l.month===month&&st(l)==='approved'&&l.dir==='in'&&(sc==='personal'?l.scope==='personal'&&l.owner===(d.owner||actId):l.scope!=='personal'));
+  const pick=ls.find(l=>l.rec===d.id)||ls.find(l=>l.cat==='Repayment from others');return ls.map(l=>opt(l.id,itemTitle(l),l===pick)).join('')+opt('',t('Not in the plan'),!pick)};
 const payLines=(d,sc)=>{const ls=items('budget').filter(l=>l.month===month&&st(l)==='approved'&&l.dir!=='in'&&(l.group||'general')==='general'&&(sc==='personal'?l.scope==='personal'&&l.owner===(d.owner||actId):l.scope!=='personal'));
   const pick=ls.find(l=>l.debt===d.id)||ls.find(l=>l.id===d.line)||ls.find(l=>l.cat===D.items[d.line]?.cat)||ls.find(l=>l.cat==='Debt repayment');
   return ls.map(l=>opt(l.id,itemTitle(l)+' · '+t('left')+' '+money(l.amt-lineSpent(l)),l===pick)).join('')+opt('',t('Not in the plan'),!pick)};
@@ -1362,7 +1460,7 @@ const logInput=a=>a.type==='number'?`<label>${t('Amount')}${a.unit?' ('+esc(a.un
 // budget lines a payment for an activity can go to (the activity's own budget line first)
 const helpLines=a=>{const ls=items('budget').filter(l=>l.month===month&&st(l)==='approved'&&l.dir!=='in'&&(l.group||'general')==='general'&&(l.scope!=='personal'?famSp('budget'):l.owner===actId));const own=ls.find(l=>l.act===a?.id);
   return(own?opt(own.id,itemTitle(own)+' · '+t('left')+' '+money(own.amt-lineSpent(own)),true):'')+ls.filter(l=>l!==own).map(l=>opt(l.id,itemTitle(l)+(l.scope==='personal'?' · '+t('personal'):'')+' · '+t('left')+' '+money(l.amt-lineSpent(l)))).join('')+opt('',t('Not in the budget'),!own)};
-async function addDebt(x){const o={id:uid(),by:actId,for:x.for||actId,ts:Date.now(),kind:x.kind,creditor:x.creditor,amt:+x.amt||0,date:x.date||today(),what:x.what||'',line:x.line||'',scope:x.personal?'personal':'family',owner:x.personal?(x.for||actId):'',payments:[],spend:x.spend||'',note:x.note||'',priv:!!x.priv};await put('debts',o.id,o);return o}
+async function addDebt(x){const o={id:uid(),by:actId,for:x.for||actId,ts:Date.now(),dir:x.dir==='in'?'in':'out',kind:x.kind,creditor:x.creditor,amt:+x.amt||0,date:x.date||today(),what:x.what||'',line:x.line||'',scope:x.personal?'personal':'family',owner:x.personal?(x.for||actId):'',payments:[],spend:x.spend||'',note:x.note||'',priv:!!x.priv};await put('debts',o.id,o);return o}
 const buyLines=(sc='family',pick)=>opt('',t('Not in the plan'),!pick)+items('budget').filter(l=>l.month===month&&st(l)==='approved'&&l.dir!=='in'&&(l.group||'general')==='general'&&(sc==='personal'?l.scope==='personal'&&l.owner===actId:l.scope!=='personal')).map(l=>opt(l.id,itemTitle(l)+' · '+t('left')+' '+money(l.amt-lineSpent(l)),l.id===pick)).join('');
 const SOURCES=[['found','Already at home'],['gift','Gift'],['bought','Bought — record the cost'],['paidby','Paid by someone outside the family'],['insurance','Insurance']];
 const srcOpts=(cat,def)=>SOURCES.filter(([k])=>k!=='insurance'||cat==='medicine').map(([k,l])=>opt(k,t(l),k===def)).join('');
@@ -1384,7 +1482,7 @@ async function buy(itemId,q,unit,cost,line,name,reason='bought',rnote){
 function openForm(kind,arg,extra={}){
   const F=FORMS[kind];const it=['budget','goal','activity','meal'].includes(kind)&&arg?D.items[arg]:kind==='stockitem'&&arg?D.stock[arg]:arg;
   curForm={kind,arg};
-  $('#dlg').innerHTML=`<h2 id="dlgT">${esc(F.t(it,extra))}</h2><form id="dlgF" novalidate>${F.h(it,extra)}<div class="err" id="dlgE"></div><div class="foot"><button type="button" data-act="close">${F.noSave?t('Close'):t('Cancel')}</button>${F.noSave?'':`<button class="pri" type="submit">${esc(F.ok?F.ok(it):t('Save'))}</button>`}</div></form>`;
+  $('#dlg').innerHTML=`<h2 id="dlgT">${esc(F.t(it,extra))}</h2><form id="dlgF" novalidate>${F.h(it,extra)}${peopleList()}<div class="err" id="dlgE"></div><div class="foot"><button type="button" data-act="close">${F.noSave?t('Close'):t('Cancel')}</button>${F.noSave?'':`<button class="pri" type="submit">${esc(F.ok?F.ok(it):t('Save'))}</button>`}</div></form>`;
   $('#ov').hidden=false;setTimeout(()=>$('#dlgF')?.querySelector('input:not([type=hidden]):not([readonly]),select,textarea')?.focus(),30);
   syncSrc();$('#dlgF').querySelectorAll('[data-money]').forEach(x=>{if(x.value)x.value=fmtMoneyIn(x.value)});
   $('#dlgF').onsubmit=async e=>{e.preventDefault();const fm=e.target;
@@ -1406,9 +1504,9 @@ let tT,toasted=false;function toast(m){toasted=true;const x=$('#toast');x.textCo
 const confirmDo=(ti,msg,run,ok)=>openForm('confirm',{t:ti,msg,run,ok});
 
 const linkedLines=id=>Object.values(D.items).filter(x=>x.kind==='budget'&&(x.act===id||x.meal===id));
-async function unpayDebt(sp){const d=sp?.debt&&D.debts[sp.debt];if(d)await put('debts',d.id,{...d,payments:(d.payments||[]).filter(x=>x.id!==sp.id)})}
+async function unpayDebt(sp){const d=(sp?.debt||sp?.rec)&&D.debts[sp.debt||sp.rec];if(d)await put('debts',d.id,{...d,payments:(d.payments||[]).filter(x=>x.id!==sp.id)})}
 const formScope=f=>f?.querySelector('[name=scope]')?.value||(f?.querySelector('[name=personal]')?.value==='1'?'personal':'')||ui.scope||'family';
-async function listChange(k,name,op,scope){const personal=scope==='personal'&&perSp(tab==='giving'?'giving':tab==='meals'?'meals':tab==='stock'?'stock':'budget');
+async function listChange(k,name,op,scope){const personal=k!=='pos'&&scope==='personal'&&perSp(tab==='giving'?'giving':tab==='meals'?'meals':tab==='stock'?'stock':'budget');
   const o={kind:'list',id:uid(),list:k,name,op,by:actId,ts:Date.now(),scope:personal?'personal':'family',owner:personal?actId:'',aud:'all',priv:personal&&privFor(actId),status:personal||isAdmin()?'approved':'pending'};
   await put('items',o.id,o);return o}
 /* ================= actions ================= */
@@ -1453,7 +1551,7 @@ document.addEventListener('click',async e=>{
   case'invite':{b.disabled=true;const r=await invite(D.members[id]);if(r!=='existing')toast(t('Invitation sent to')+' '+D.members[id].email);break}
   case'delitem':confirmDo(t('Delete this item?'),D.items[id]?.priv?t('This cannot be undone.'):t('It will be removed for everyone.'),async()=>{await del('items',id);for(const x of linkedLines(id).filter(x=>!lineSpent(x)))await del('items',x.id).catch(()=>{})},t('Delete'));break;
   case'delrec':confirmDo(t('Delete this entry?'),t('This cannot be undone.'),async()=>{const r=D[b.dataset.c][id];await del(b.dataset.c,id);if(b.dataset.c==='spend'&&r)await unpayDebt(r)},t('Delete'));break;
-  case'debtadd':closeForm();openForm('olddebt');break;
+  case'debtadd':{const dir=b.dataset.dir;closeForm();openForm('olddebt',null,{dir});break}
   case'deldebt':confirmDo(t('Delete this debt?'),t('Payments already recorded stay in the money records.'),()=>del('debts',id),t('Delete'));break;
   case'listadd':{const box=$(`#dlgF .laddbox[data-for="${b.dataset.n}"]`);if(box){box.hidden=!box.hidden;if(!box.hidden)box.querySelector('input').focus()}break}
   case'listaddok':{const f=$('#dlgF'),box=b.closest('.laddbox'),inp=box.querySelector('input'),name=inp.value.trim(),sel=f.querySelector(`[name="${b.dataset.n}"]`);if(!name)break;
@@ -1468,10 +1566,11 @@ document.addEventListener('click',async e=>{
   case'viewas':lsSet('uch-as',id);location.hash='home';render();break;
   case'unswitch':lsSet('uch-as',null);render();break;
   case'scope':ui.scope=b.dataset.k;render();break;
+  case'bview':ui.bview=b.dataset.k;render();scrollTo(0,0);break;
   case'gf':ui.gf=b.dataset.k;render();break;
   case'achper':ui.achPer=b.dataset.k;render();break;
   case'achnav':ui.achDate=+b.dataset.n?shiftPeriod(ui.achPer,ui.achDate,+b.dataset.n):today();render();break;
-  case'reppart':ui.repPart=b.dataset.k;render();break;
+  case'reppart':ui.repPart=b.dataset.k;ui.repSet=1;render();break;
   case'stockcat':ui.stockCat=b.dataset.k;render();break;
   case'room':ui.room=b.dataset.k;render();break;
   case'emoji':{const i=$('#chatIn');if(i){i.value+=b.dataset.e;i.focus()}break}
@@ -1487,6 +1586,7 @@ document.addEventListener('change',e=>{
   if(el.dataset.actChange==='achwho'){ui.achWho=el.value;el.blur();render();return}
   if(el.dataset.actChange==='repwho'){ui.repWho=el.value;el.blur();render();return}
   if(el.dataset.actChange==='pwho'){ui.pwho=el.value;el.blur();render();return}
+  if(/^ins/.test(el.dataset.actChange||'')){const k=el.dataset.actChange,I=ui.ins;if(k==='insp')I.p=el.value;if(k==='inswho')I.whose=el.value;if(k==='instype')I.type=el.value;if(k==='inscat')I.cat=el.value;if(k==='insunpl')I.unplanned=el.checked;if(k==='insfrom')I.from=el.value;if(k==='insto')I.to=el.value;el.blur();render();return}
   if(!f)return;
   if(el.name==='cat'&&f.querySelector('#bPri')){if(PRI[el.value])f.querySelector('#bPri').value=PRI[el.value];const ab=f.querySelector('.allowbox');if(ab)ab.hidden=el.value!==ALLOW}
   if(el.dataset.toggleLine){const u=f.querySelector('.unplanned');if(u)u.hidden=!!el.value}
@@ -1496,6 +1596,7 @@ document.addEventListener('change',e=>{
   if(el.dataset.toggle==='ownerbox'){const b=f.querySelector('.ownerbox');if(b)b.hidden=el.value!=='personal'||b.querySelectorAll('option').length<2;f.querySelectorAll('.famonly').forEach(x=>x.hidden=el.value==='personal')}
   if(el.dataset.tog)f.querySelectorAll('.'+el.dataset.tog).forEach(x=>x.hidden=!el.checked);
   if(el.dataset.showsel)f.querySelectorAll('.'+el.dataset.showsel).forEach(x=>x.hidden=!x.dataset.v.split(' ').includes(el.value));
+  if(el.dataset.actChange==='recpick'){const d=D.debts[el.value];if(d){f.querySelector('[name=amt]').value=fmtMoneyIn(String(debtLeft(d)));f.querySelector('#recLine').innerHTML=recLines(d,d.scope==='personal'?'personal':'family')}}
   if(el.dataset.actChange==='debtpick'){const d=D.debts[el.value];if(d){f.querySelector('[name=amt]').value=fmtMoneyIn(debtLeft(d));f.querySelector('#payLine').innerHTML=payLines(d,d.scope==='personal'?'personal':'family')}}
   if(el.dataset.toggleInactive){f.querySelector('.actbox').hidden=el.value==='1'}
   if(el.dataset.toggleCat){f.querySelectorAll('.catbox').forEach(b=>b.hidden=!b.dataset.cats.split(' ').includes(el.value));const sr=f.querySelector('[name=src]');if(sr){const v=sr.value;sr.innerHTML=srcOpts(el.value,v==='insurance'&&el.value!=='medicine'?'found':v);syncSrc()}}

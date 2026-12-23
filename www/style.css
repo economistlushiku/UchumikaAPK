@@ -199,3 +199,6 @@ select.inline{width:auto;min-height:38px}
 #dlg label.chk{margin:8px 0}
 #dlg label.chk input{width:20px;height:20px;flex:none}
 @media(max-width:600px){.brand h1{font-size:17px;line-height:1.15}}
+.filters label.chk2{display:inline-flex;align-items:center;gap:6px}
+.filters label.chk2 input{width:18px;height:18px;margin:0}
+.leak{border-left:4px solid var(--amb)}

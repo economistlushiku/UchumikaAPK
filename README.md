@@ -125,6 +125,13 @@ Any change committed to the repository rebuilds the APK and web version automati
 | `.github/workflows/build.yml` | Builds the APK and web version on GitHub |
 | `capacitor.config.json` | Android app settings (name, ID) |
 
+## What's new in 2.9
+- **Debts button in Budget** opens a Debts page with *We owe* and *Owed to us*: plan repayments and expected pay-backs in the planning phase; repay, receive money back and lend money in the execution phase. Part payments stay listed until settled.
+- **Spent on someone outside the family**, with or without refund (refundable amounts go to *Owed to us*). Names of lenders, borrowers and helpers can be picked from a list instead of typed again.
+- **Money insights** in Reports: filters (period, whose, type, category, unplanned), money in and out, leaks, highest spending and cost-cutting suggestions.
+- **PDF reports**: the filtered view, a full family report for review meetings (with points to discuss and suggestions for each member, plus the head's notes), and each person's own report.
+- Member titles: one "Child" title; the household head can add or remove titles with + and −.
+
 ## What's new in 2.8
 - **Private personal spaces.** A person's personal budget, giving, goals, meals and stock are stored in `families/{fid}/priv` and only they can read them — not even the heads. The heads see only the allowance they give from the family budget. **Publish the new `firestore.rules`** (Firebase console › Firestore › Rules) for this to work; until then personal records stay shared as before.
 - **Spaces per member.** In Family › Edit member, the head chooses for Budget, Giving, Goals, Meals and Stock: no access, family space, personal space or both. House help get private personal spaces by default.
