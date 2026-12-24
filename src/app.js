@@ -659,9 +659,9 @@ function vHome(){
     anySp('goals')&&`<button data-act="form" data-f="log">${t('Record activity')}</button>`,
     anySp('meals')&&`<button data-act="form" data-f="cook">${t('Record a meal')}</button>`,
     acc('stock')&&`<button data-act="form" data-f="request">${t('Ask for something')}</button>`]).filter(Boolean).join('')}</div></div></div>`);
-  if(famSp('budget')){const s=budgetStats(month,'family');out.push(sec(t('This month’s family money'),`<div class="figs">
-    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending')}</span><b>${money(s.pout)}</b></div>
-    <div class="fig"><span class="mut">${t('Spent so far')}</span><b>${money(s.aout)}</b></div><div class="fig"><span class="mut">${t('Left in budget')}</span><b class="${s.pout-s.aout<0?'neg':''}">${money(s.pout-s.aout)}</b></div></div>`))}
+  if(famSp('budget')){const fl=moneyFlow(month,'family'),s=fl.s;out.push(sec(t('This month’s family money'),`<div class="figs">
+    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending, saving and giving')}</span><b>${money(fl.pall)}</b></div>
+    <div class="fig"><span class="mut">${t('Received so far')}</span><b>${money(s.ain)}</b></div><div class="fig"><span class="mut">${t('Used so far')}</span><b>${money(fl.aall)}</b></div><div class="fig"><span class="mut">${t('Left of money received')}</span><b class="${fl.cash<0?'neg':''}">${money(fl.cash)}</b></div></div>`))}
   if(anySp('meals'))out.push(sec(t('Today’s menu'),menuCard(d,famSp('meals')?'family':'personal')));
   return out.join('');
 }
@@ -742,6 +742,11 @@ function budgetStats(m,scope,group='general',who){
   const asav=sum(sp.filter(x=>x.dir!=='in'&&kindOfSpend(x)==='Saving'),x=>x.amt);
   const outL=lines.filter(l=>l.dir!=='in'),carry=sum(outL,l=>carryIn(l)),carrySp=sum(outL.filter(l=>priOf(l)!=='Saving'),l=>carryIn(l));
   return{carry,carrySp,lines,alloc,sp,pin,pout,aout,ain,pri,fromFam,own,psav:pri.Saving,pspend:pri.Need+pri.Want,asav,aspend:aout-asav,cov,pcov:sum(cov,l=>l.amt),csp,acov:sum(csp,x=>x.amt)}}
+// the whole month's money: budget lines plus giving (giving is paid from the same income)
+function moneyFlow(m,sc,who){const s=budgetStats(m,sc,'general',who),g=budgetStats(m,sc,'giving',who);
+  const ugive=sum(s.sp.filter(x=>!x.line&&x.dir!=='in'&&kindOfSpend(x)==='Giving'),x=>x.amt);
+  const pgive=g.pout,agive=g.aout+ugive,spent=s.aspend-ugive;
+  return{s,g,pgive,agive,spent,ugive,bal:s.pin+s.carry-s.pout-pgive,cash:s.ain-s.aout-g.aout,pall:s.pout+pgive,aall:s.aout+g.aout}}
 function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giving',av=inc?Number(l.amt)||0:lineAvail(l),over=!inc&&a>av,p=av?a/av*100:0,ci=inc?0:carryIn(l),mi=moveIn(l),mo=moveOut(l);
   const sub=[catLabel(l)];if(!inc&&!giv&&priOf(l)!=='Saving')sub.push(t(priOf(l)));if(l.series)sub.push(t('monthly'));
   if(l.member&&(giv||l.cat===ALLOW))sub.push((giv?'':t('for')+' ')+nm(l.member));
@@ -757,9 +762,10 @@ function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giv
   ${l.hnote?`<div class="mut">${t('Head’s note')}: ${esc(l.hnote)}</div>`:''}${ro?'':itemActs(l)}</div>`}
 function vBudget(){
   if(ui.bview==='debts')return vDebts();
-  const m=month,plan=phase(m)==='planning',sc=ui.scope,who=sc==='personal'?pwho():null,s=budgetStats(m,sc,'general',who);
+  const m=month,plan=phase(m)==='planning',sc=ui.scope,who=sc==='personal'?pwho():null,fl=moneyFlow(m,sc,who),s=fl.s;
   const all=items('budget').filter(i=>i.month===m&&(i.group||'general')==='general'&&scopeMatch(i));
-  const bal=s.pin+s.carry-s.pout,sr=s.pin?(s.pri.Saving+Math.max(0,bal))/s.pin:0,tot=s.pri.Need+s.pri.Want+s.pri.Saving||1;
+  const givL=items('budget').filter(i=>i.month===m&&i.group==='giving'&&(sc==='family'?i.scope!=='personal':i.scope==='personal'&&i.owner===who));
+  const bal=fl.bal,sr=s.pin?(s.pri.Saving+Math.max(0,bal))/s.pin:0,tot=s.pri.Need+s.pri.Want+s.pri.Saving||1;
   const checks=[];
   if(plan){if(s.pin&&bal<0)checks.push(t('Planned spending is more than planned income. A deficit must be covered by savings or debt — trim wants first.'));
   if(s.pin&&bal>0)checks.push(t('Some income is not yet allocated. Consider moving it to savings or the emergency fund.'));
@@ -776,14 +782,15 @@ function vBudget(){
   <div class="sec row sp"><h2>${t('Budget')}</h2><div class="row">${scopeSeg()}${pwhoSel()}</div></div>${privNote()}
   <div class="sec row">${btns.join('')}</div>
   <div class="sec figs">
-    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending')}</span><b>${money(s.pspend)}</b></div><div class="fig"><span class="mut">${t('Planned savings')}</span><b>${money(s.psav)}</b></div>
+    <div class="fig"><span class="mut">${t('Planned income')}</span><b>${money(s.pin)}</b></div><div class="fig"><span class="mut">${t('Planned spending')}</span><b>${money(s.pspend)}</b></div><div class="fig"><span class="mut">${t('Planned savings')}</span><b>${money(s.psav)}</b></div><div class="fig"><span class="mut">${t('Planned giving')}</span><b>${money(fl.pgive)}</b></div>
     ${plan?`<div class="fig"><span class="mut">${t('Balance')}</span><b class="${bal<0?'neg':'pos'}">${money(bal)}</b></div>`
-    :`<div class="fig"><span class="mut">${t('Received so far')}</span><b>${money(s.ain)}</b></div><div class="fig"><span class="mut">${t('Spent so far')}</span><b>${money(s.aspend)}</b></div><div class="fig"><span class="mut">${t('Saved so far')}</span><b>${money(s.asav)}</b></div><div class="fig"><span class="mut">${t('Left to spend')}</span><b class="${s.pspend+s.carrySp-s.aspend<0?'neg':''}">${money(s.pspend+s.carrySp-s.aspend)}</b></div>`}${s.carry?`<div class="fig"><span class="mut">${t('Carried from earlier months')}</span><b class="pos">+${money(s.carry)}</b></div>`:''}</div>
+    :`<div class="fig"><span class="mut">${t('Received so far')}</span><b>${money(s.ain)}</b></div><div class="fig"><span class="mut">${t('Spent so far')}</span><b>${money(fl.spent)}</b></div><div class="fig"><span class="mut">${t('Saved so far')}</span><b>${money(s.asav)}</b></div><div class="fig"><span class="mut">${t('Given so far')}</span><b>${money(fl.agive)}</b></div><div class="fig"><span class="mut">${t('Left of money received')}</span><b class="${fl.cash<0?'neg':''}">${money(fl.cash)}</b></div><div class="fig"><span class="mut">${t('Left to spend')}</span><b class="${s.pspend+s.carrySp-s.aspend<0?'neg':''}">${money(s.pspend+s.carrySp-s.aspend)}</b></div>`}${s.carry?`<div class="fig"><span class="mut">${t('Carried from earlier months')}</span><b class="pos">+${money(s.carry)}</b></div>`:''}</div>
   ${sc==='personal'?`<div class="sec card"><h3>${t('Where the money comes from')}</h3><div class="kv"><span>${t('From the family budget')}</span><b>${money(s.fromFam)}</b><span>${t('From own efforts')}</span><b>${money(s.own)}</b><span>${t('Total available')}</span><b>${money(s.pin)}</b>${s.pcov?`<span>${t('Paid directly from family budget items')}</span><b>${money(s.pcov)}${plan?'':' · '+t('used')+' '+money(s.acov)}</b>`:''}</div>${allocAll.some(x=>st(x)==='pending')?`<p class="mut">${t('The family part is waiting for the heads’ approval.')}</p>`:''}</div>`:''}
   ${s.pout?`<div class="sec card"><h3>${t('Needs, wants and savings')}</h3><div class="split"><i style="width:${s.pri.Need/tot*100}%;background:var(--teal)"></i><i style="width:${s.pri.Want/tot*100}%;background:var(--amb)"></i><i style="width:${s.pri.Saving/tot*100}%;background:var(--ok)"></i></div>
    <div class="mut">${t('Needs')} ${pct(s.pri.Need,tot)}% · ${t('Wants')} ${pct(s.pri.Want,tot)}% · ${t('Savings')} ${pct(s.pri.Saving,tot)}% — ${t('a common guide is 50 / 30 / 20.')}</div>${checks.length?`<ul class="steps">${checks.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:''}</div>`:''}
   ${sec(t('Income'),`<div class="list">${allocAll.map(l=>lineCard({...l,dir:'in',desc:t('From the family budget')},true)).join('')}${inc.map(l=>lineCard(l)).join('')}${inc.length||allocAll.length?'':empty(t('No income planned for this month.'))}</div>`)}
   ${sec(t('Spending'),groups.length?groups.map(([k,l,ls])=>`<div class="grp"><div class="grph"><span>${t(l)}</span><b>${money(sum(ls.filter(x=>st(x)==='approved'),x=>x.amt))}</b></div><div class="list">${ls.map(x=>lineCard(x)).join('')}</div></div>`).join(''):empty(t('No spending planned for this month.')))}
+  ${givL.length?sec(t('Giving'),`<div class="grp"><div class="grph"><span>${t('Planned in the Giving tab — paid from this income')}</span><b>${money(sum(givL.filter(x=>st(x)==='approved'),x=>x.amt))}</b></div><div class="list">${givL.map(x=>lineCard(x,true)).join('')}</div></div>`):''}
   ${covL.length?sec(t('Paid from family budget items'),`<div class="list">${covL.map(x=>lineCard(x)).join('')}</div>`):''}
   ${sec(t('Savings'),savs.length?`<div class="list">${savs.map(x=>lineCard(x)).join('')}</div>`:empty(t('No savings planned for this month.')))}
   ${(()=>{const mv=Object.values(D.items).filter(x=>x.kind==='move'&&x.month===m&&(sc==='family'?x.scope!=='personal':x.scope==='personal'&&x.owner===who)).sort((a,b)=>(b.ts||0)-(a.ts||0));
@@ -816,11 +823,14 @@ function spendTable(rows){
 function vGiving(){
   const m=month,sc=ui.scope,lines=items('budget').filter(i=>i.month===m&&i.group==='giving'&&(sc==='family'?i.scope!=='personal':i.scope==='personal'&&i.owner===pwho()));
   const byCat={};lines.filter(l=>st(l)==='approved').forEach(l=>{const k=catLabel(l);byCat[k]=byCat[k]||{b:0,g:0};byCat[k].b+=Number(l.amt)||0;byCat[k].g+=lineSpent(l)});
-  const tb=sum(Object.values(byCat),x=>x.b),tg=sum(Object.values(byCat),x=>x.g);
+  const fl=moneyFlow(m,sc,sc==='personal'?pwho():null),ug=fl.ugive;
+  const tb=sum(Object.values(byCat),x=>x.b),tg=sum(Object.values(byCat),x=>x.g)+ug;
   const ms=sc==='personal'?[]:uniq(lines.map(l=>l.member||''));
   return`<div class="sec">${phaseBanner()}</div><div class="sec row sp"><h2>${t('Giving & contributions')}</h2><div class="row">${scopeSeg()}${pwhoSel()}</div></div>${privNote()}<div class="sec row">${planning()?`<button class="pri" data-act="form" data-f="budget" data-g="giving">${addLbl('Plan a contribution','Suggest a contribution')}</button>`:`<button class="pri" data-act="form" data-f="spend" data-g="giving">${t('Record a contribution')}</button>`}</div>
   <p class="mut">${t('Tithe, offerings, church contributions, weddings, send-offs, funerals, other social contributions and contingencies — budgeted for each member.')}</p>
-  <div class="sec figs"><div class="fig"><span class="mut">${t('Budgeted')}</span><b>${money(tb)}</b></div><div class="fig"><span class="mut">${t('Given so far')}</span><b>${money(tg)}</b></div><div class="fig"><span class="mut">${t('Left')}</span><b class="${tb-tg<0?'neg':''}">${money(tb-tg)}</b></div></div>
+  <div class="sec figs"><div class="fig"><span class="mut">${t('Planned income (Budget)')}</span><b>${money(fl.s.pin)}</b></div><div class="fig"><span class="mut">${t('Budgeted for giving')}</span><b>${money(tb)}</b><span class="mut">${pct(tb,fl.s.pin)}% ${t('of income')}</span></div>
+   <div class="fig"><span class="mut">${t('Received so far (Budget)')}</span><b>${money(fl.s.ain)}</b></div><div class="fig"><span class="mut">${t('Given so far')}</span><b>${money(tg)}</b><span class="mut">${pct(tg,fl.s.ain)}% ${t('of money received')}</span></div><div class="fig"><span class="mut">${t('Left to give')}</span><b class="${tb-tg<0?'neg':''}">${money(tb-tg)}</b></div></div>
+  <p class="sec mut">${t('Giving is paid from the same income as the budget: what is planned here lowers the budget balance, and what is given lowers the money left from income received.')}</p>
   ${Object.keys(byCat).length?sec(t('By type'),`<div class="card">${Object.entries(byCat).map(([k,v])=>`<div class="hbar"><span>${esc(k)}</span><div class="tr"><i style="width:${pct(v.g,Math.max(v.b,v.g))}%;background:var(--teal)"></i></div><span>${money(v.g)} / ${money(v.b)}</span></div>`).join('')}</div>`):''}
   ${ms.length?ms.map(mm=>sec(mm?esc(nm(mm)):t('Whole family'),`<div class="list">${lines.filter(l=>(l.member||'')===mm).map(l=>lineCard(l)).join('')}</div>`)).join(''):sec(t('Contributions'),lines.length?`<div class="list">${lines.map(l=>lineCard(l)).join('')}</div>`:empty(t('No contributions planned for this month yet.')))}`;
 }
@@ -832,7 +842,9 @@ function actRow(a){
   const ok=st(a)==='approved',canLog=ok&&a.start<=d&&(isAdmin()||rs.includes(actId)||base.includes(actId));
   const prim=(canLog?`<button class="sm pri" data-act="form" data-f="log" data-id="${a.id}">${t('Record')}</button>`:'')+(ok&&a.freq!=='once'&&base.includes(actId)?`<button class="sm" data-act="form" data-f="transfer" data-id="${a.id}">${t('Ask someone to cover')}</button>`:'');
   const more=isAdmin()&&ok?`<button data-act="form" data-f="assign" data-id="${a.id}">${t('Change who is responsible')}</button>`:'';
-  return`<div class="act ${st(a)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(a.title)}</b> ${!ok?chip(st(a)):''}<div class="mut">${esc(schedTxt(a))} · ${rs.map(nm).map(esc).join(', ')||'—'}${tr.length?' · '+tr.map(x=>esc(nm(x.to))+' '+t('covering for')+' '+esc(nm(x.from))+' '+t('until')+' '+fmtD(x.end)).join('; '):''}</div></div>${u.units?`<span class="chip">${pct(u.done,u.units)}%</span>`:''}</div>
+  const bl=linkedLines(a.id).filter(l=>l.month===month&&st(l)!=='rejected'),paidX=sum(Object.values(D.spend).filter(x=>x.act===a.id&&x.date.slice(0,7)===month&&counted(x)),x=>x.amt),owedX=sum(Object.values(D.debts).filter(d=>d.dir!=='in'&&d.kind==='service'&&d.what===a.title),debtLeft);
+  const money_=bl.length||paidX||owedX?`<div class="mut">${bl.length?t('Budget')+' '+money(sum(bl,l=>lineAvail(l)))+' · ':''}${t('paid')} ${money(paidX)}${bl.length?' · '+t('left')+' '+money(sum(bl,l=>lineAvail(l))-sum(bl,l=>lineSpent(l))):''}${owedX?' · '+t('still owed')+' '+money(owedX):''}</div>`:'';
+  return`<div class="act ${st(a)==='rejected'?'dim':''}"><div class="t"><div><b>${esc(a.title)}</b> ${!ok?chip(st(a)):''}<div class="mut">${esc(schedTxt(a))} · ${rs.map(nm).map(esc).join(', ')||'—'}${tr.length?' · '+tr.map(x=>esc(nm(x.to))+' '+t('covering for')+' '+esc(nm(x.from))+' '+t('until')+' '+fmtD(x.end)).join('; '):''}</div>${money_}</div>${u.units?`<span class="chip">${pct(u.done,u.units)}%</span>`:''}</div>
   ${itemActs(a,prim,more)}</div>`}
 function goalCard(g,depth=0){
   const p=Math.round(goalProgress(g)*100),kids=items('goal').filter(k=>k.parent===g.id&&scopeMatch(k)).sort((a,b)=>a.start.localeCompare(b.start));
@@ -1015,7 +1027,7 @@ function vInsights(){
    <label class="inline">${t('Category')} <select data-act-change="inscat">${opt('all',t('All'))}${catsAll.map(c=>opt(c,c,I.cat===c)).join('')}</select></label>
    <label class="inline chk2"><input type="checkbox" data-act-change="insunpl" ${I.unplanned?'checked':''}> ${t('Only unplanned')}</label></div>
    <div class="row" style="margin-top:10px"><button class="pri" data-act="form" data-f="pdf" data-id="view">⬇ ${t('Download this report (PDF)')}</button>${famOK&&famSp('budget')?`<button data-act="form" data-f="pdf" data-id="family">⬇ ${t('Full family report for the review (PDF)')}</button>`:''}<button data-act="form" data-f="pdf" data-id="me">⬇ ${t('My own report (PDF)')}</button></div></div>
-  <div class="sec figs">${kb(t('Money in'),money(A.tIn))}${kb(t('Money out'),money(A.tOut))}${kb(t('Saved'),money(A.tSaved))}${kb(t('Balance'),money(A.tIn-A.tOut),A.tIn-A.tOut<0)}${kb(t('Savings rate'),A.tEarned?pct(A.tSaved,A.tEarned)+'%':'—')}${kb(t('Budget used'),pct(A.tOut,A.pOut)+'%',A.pOut&&A.tOut>A.pOut)}</div>
+  <div class="sec figs">${kb(t('Money in'),money(A.tIn))}${kb(t('Money out'),money(A.tOut))}${kb(t('Saved'),money(A.tSaved))}${kb(t('Given'),money(A.tGive)+(A.pGive?' / '+money(A.pGive):''))}${kb(t('Balance'),money(A.tIn-A.tOut),A.tIn-A.tOut<0)}${kb(t('Savings rate'),A.tEarned?pct(A.tSaved,A.tEarned)+'%':'—')}${kb(t('Budget used'),pct(A.tOut,A.pOut)+'%',A.pOut&&A.tOut>A.pOut)}</div>
   ${A.loansIn||A.repaidToUs||A.extGift?`<p class="sec mut">${[A.loansIn?t('Money in includes borrowed money')+': '+money(A.loansIn):'',A.repaidToUs?t('Money paid back to us')+': '+money(A.repaidToUs):'',A.extGift?t('Paid for us by people outside the family (not our money)')+': '+money(A.extGift):''].filter(Boolean).join(' · ')}</p>`:''}
   ${sec(t('Where money may be leaking'),A.leaks.length?`<div class="list">${A.leaks.map(l=>`<div class="item leak"><div class="t"><div><b>${esc(l.title)}</b><div class="mut">${esc(l.detail)}</div></div><div class="amt">${money(l.amt)}</div></div></div>`).join('')}</div>`:empty(t('No leaks found in this period. Well done.')))}
   ${sec(t('Suggestions to cut costs and save more'),`<ul class="steps">${(A.sug.length?A.sug:[t('Keep recording every spending so the family sees where the money goes.')]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`)}
@@ -1061,7 +1073,7 @@ function personalReport(mid,self){
   ${sp.length?sec(t('Spending log'),spendTable(sp)):''}`}
 function familyReport(){
   const m=month,R=range('month',m);const out=[];
-  if(acc('budget')){const s=budgetStats(m,'family');const lines=s.lines.filter(l=>l.dir!=='in');
+  if(acc('budget')){const fl=moneyFlow(m,'family'),s0=fl.s,s={...s0,pout:fl.pall,aout:fl.aall,lines:[...s0.lines,...fl.g.lines],sp:[...s0.sp,...fl.g.sp]};const lines=s.lines.filter(l=>l.dir!=='in');
     const rows=lines.map(l=>[itemTitle(l),lineSpent(l),l.amt]);const un=sum(s.sp.filter(x=>!x.line&&x.dir!=='in'),x=>x.amt);if(un)rows.push([t('Not in the plan'),un,0]);
     const byM={};s.sp.filter(x=>x.dir!=='in').forEach(x=>{const k=x.for||x.by;byM[k]=(byM[k]||0)+x.amt});
     const dev=spendVisible().filter(x=>x.date.slice(0,7)===m&&(!x.followed||x.status!=='ok'));
@@ -1219,7 +1231,7 @@ const FORMS={
   <label>${t('Counts towards indicator')}<select name="ind">${opt('',t('None'))}${(g?.indicators||[]).filter(x=>x.name).map(x=>opt(x.id,x.name,x.id===v.ind)).join('')}</select></label>
   ${schedFields(v,'activity')}
   <label>${t('Who is responsible')}</label>${checks('resp',members().map(m=>[m.id,m.name+(m.inactive?' ('+t('inactive')+')':'')]),v.resp||[])}
-  <label class="chk"><input type="checkbox" name="hasB" value="1" data-tog="abox" ${v.budget?'checked':''}> ${t('This activity has a budget')}</label>
+  <label class="chk"><input type="checkbox" name="hasB" value="1" data-tog="abox" ${v.budget?'checked':''}> ${t('This activity has a budget (for example to pay someone to do it)')}</label>
   <div class="abox" ${v.budget?'':'hidden'}><div class="two"><label>${t('Amount per month')} (${cur()})<input type="text" data-money name="bAmt" min="0" step="any" inputmode="decimal" value="${v.budget?.amt??''}"></label><label>${t('Spending category')}<select name="bCat">${listOf('out',g?.scope).filter(x=>x!==ALLOW).map(c=>opt(c,t(c),c===(v.budget?.cat||'Household items & repairs'))).join('')}</select></label></div>
   <p class="mut">${t('It is added to the budget (family or personal, like the goal) for each month of the activity until December, and counts in the planned spending.')}</p></div>`},
   save:async(f,i)=>{const g=D.items[f.get('goal')];if(!g)throw new Error(t('Choose a goal.'));

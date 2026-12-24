@@ -75,6 +75,7 @@ export function analyze(F) {
   const lineOK = (l) => F.whose === 'family' ? l.scope !== 'personal' : F.whose === 'me' ? l.scope === 'personal' && l.owner === actId : l.scope === 'personal' && l.owner === mine;
   const lines = items('budget').filter((l) => months.includes(l.month) && st(l) === 'approved' && lineOK(l));
   const pIn = sum(lines.filter((l) => l.dir === 'in'), (l) => l.amt), pOut = sum(lines.filter((l) => l.dir !== 'in'), (l) => l.amt);
+  const pGive = sum(lines.filter((l) => l.group === 'giving'), (l) => l.amt), tHelp = sum(out.filter((s) => s.act), (s) => s.amt);
   // where the money goes
   const byCat = {}; spendOnly.forEach((s) => { const k = catOf(s); byCat[k] = (byCat[k] || 0) + s.amt; });
   const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
@@ -199,6 +200,7 @@ export async function makePdf(A, opts) {
   figs([[t('Money in'), money(A.tIn)], [t('Money out'), money(A.tOut)], [t('Saved'), money(A.tSaved)], [t('Balance'), money(A.tIn - A.tOut), A.tIn - A.tOut < 0]]);
   figs([[t('Planned income'), money(A.pIn)], [t('Planned spending'), money(A.pOut)], [t('Budget used'), pctS(A.tOut, A.pOut), A.tOut > A.pOut && A.pOut > 0], [t('Savings rate'), A.tEarned ? pctS(A.tSaved, A.tEarned) : '-']]);
   const sumLines = [t('Needs') + ' ' + money(A.needs) + ' · ' + t('Wants') + ' ' + money(A.wants) + ' · ' + t('Savings') + ' ' + money(A.tSaved) + ' · ' + t('Giving') + ' ' + money(A.tGive)];
+  sumLines.push(t('Giving') + ': ' + money(A.tGive) + ' ' + t('of') + ' ' + money(A.pGive) + ' ' + t('planned') + (A.tEarned ? ' (' + pctS(A.tGive, A.tEarned) + ' ' + t('of income') + ')' : '') + (A.tHelp ? ' · ' + t('Paid help for family tasks') + ': ' + money(A.tHelp) : ''));
   if (A.loansIn) sumLines.push(t('Money in includes borrowed money') + ': ' + money(A.loansIn));
   if (A.repaidToUs) sumLines.push(t('Money paid back to us') + ': ' + money(A.repaidToUs));
   if (A.tLent) sumLines.push(t('Money lent to others') + ': ' + money(A.tLent));

@@ -70,6 +70,11 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 17. Set the family review day under **Family › Change schedule & settings**.
 
 
+## What's new in 2.9.4
+- Giving is paid from the budget's income: planned giving lowers the budget balance, and money given lowers what is left of the income received. The Giving tab shows planned and received income from the Budget tab.
+- Activity budgets (for example paying someone to do a task) are part of planned spending; payments lower the money left. Each activity shows its budget, what was paid and what is left or still owed.
+- Home, family report and money insights / PDF include giving and paid help.
+
 ## What's new in 2.9.3
 - Giving and contributions can be planned as a fixed amount, a percentage of total income, or a percentage of one income or budget item (e.g. tithe = 10% of income). The amount updates itself while the month is being planned.
 
