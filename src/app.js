@@ -463,7 +463,7 @@ async function migratePriv(){
 /* ================= render loop ================= */
 let rq=false,held=false;
 function sched(){if(rq)return;rq=true;requestAnimationFrame(()=>{rq=false;render()})}
-function render(){resetAv();
+function render(){resetAv();if(ready&&fid&&planning())setTimeout(syncPct,400);
   const ae=document.activeElement;
   if(tab==='chat'&&ae?.id==='chatIn'&&ready&&A()){const box=$('#msgs');if(box){box.innerHTML=chatMsgsHtml();box.scrollTop=box.scrollHeight}return}
   if(ae&&ae.closest&&ae.closest('#view')&&/INPUT|SELECT|TEXTAREA/.test(ae.tagName)){held=true;return}
@@ -709,6 +709,21 @@ const moveLines=sc=>items('budget').filter(l=>l.month===month&&st(l)==='approved
 const famItems=m=>items('budget').filter(l=>l.month===m&&l.scope!=='personal'&&l.dir!=='in'&&(l.group||'general')==='general'&&l.cat!==ALLOW&&!isSav(l)&&st(l)!=='rejected');
 const famItemFor=(m,id)=>{const b=D.items[id];if(!b)return'';if(b.month===m)return id;const c=famItems(m);return(c.find(l=>b.series&&l.series===b.series)||c.find(l=>l.cat===b.cat&&(l.desc||'')===(b.desc||''))||c.find(l=>l.cat===b.cat))?.id||''};
 const famDraw=l=>items('budget').filter(x=>x.famLine===l.id&&x.scope==='personal'&&st(x)!=='rejected');
+/* giving set as a percentage: of total income, of one income item or of one budget item (e.g. tithe = 10% of income) */
+const PMODE={fixed:'A fixed amount',income:'A percentage of total income',inline:'A percentage of one income item',bline:'A percentage of one budget item'};
+const sameSpace=(a,b)=>(a.scope==='personal')===(b.scope==='personal')&&(a.scope!=='personal'||a.owner===b.owner);
+const NOTINC=['Loan received','Repayment from others'];
+function pctBase(l){const p=l.pctOf;if(!p)return 0;const ls=items('budget').filter(x=>x.month===l.month&&x.id!==l.id&&st(x)!=='rejected'&&sameSpace(x,l));
+  if(p.mode==='income')return sum(ls.filter(x=>x.dir==='in'&&!NOTINC.includes(x.cat)),x=>x.amt);
+  const b=ls.find(x=>lineKey(x)===p.key)||ls.find(x=>attrKey(x)===p.akey);return b?Number(b.amt)||0:0}
+const pctAmt=l=>Math.round((Number(l.pctOf?.pct)||0)/100*pctBase(l));
+const pctTxt=l=>{const p=l.pctOf;if(!p)return'';if(p.mode==='income')return p.pct+'% '+t('of total income');const b=items('budget').find(x=>x.month===l.month&&(lineKey(x)===p.key||attrKey(x)===p.akey)&&sameSpace(x,l));return p.pct+'% '+t('of')+' '+(b?itemTitle(b):p.name||t('an item'))};
+const pctLines=(m,v)=>{const ls=items('budget').filter(x=>x.month===m&&x.id!==v.id&&st(x)!=='rejected'&&x.group!=='giving'&&sameSpace(x,v));
+  return`<optgroup label="${t('Income')}">${ls.filter(x=>x.dir==='in').map(x=>opt(x.id,itemTitle(x)+' · '+money(x.amt),v.pctOf&&lineKey(x)===v.pctOf.key)).join('')}</optgroup><optgroup label="${t('Budget items')}">${ls.filter(x=>x.dir!=='in').map(x=>opt(x.id,itemTitle(x)+' · '+money(x.amt),v.pctOf&&lineKey(x)===v.pctOf.key)).join('')}</optgroup>`};
+// keep percentage-based amounts up to date while months are still being planned
+let pctBusy=false;
+async function syncPct(){if(pctBusy)return;pctBusy=true;try{for(const l of items('budget').filter(x=>x.pctOf&&phase(x.month)==='planning'&&st(x)!=='rejected')){
+    if(!(isAdmin()||l.priv||(l.by===actId&&st(l)==='pending')))continue;const a=pctAmt(l);if(Math.abs(a-(Number(l.amt)||0))>=1)await put('items',l.id,{...l,amt:a}).catch(()=>{})}}finally{pctBusy=false}}
 function budgetStats(m,scope,group='general',who){
   const g=l=>group==='all'||(l.group||'general')===group;
   const base=items('budget').filter(i=>i.month===m&&st(i)==='approved'&&g(i));let lines,alloc=[];
@@ -732,6 +747,7 @@ function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giv
   if(l.member&&(giv||l.cat===ALLOW))sub.push((giv?'':t('for')+' ')+nm(l.member));
   if(inc&&l.earner)sub.push(t('earned by')+' '+nm(l.earner));if(!inc&&!giv&&(l.payer||l.resp))sub.push((priOf(l)==='Saving'?t('saved by'):t('paid by'))+' '+nm(l.payer||l.resp));
   if(l.scope==='personal'&&isAdmin())sub.push(t('personal')+' · '+nm(l.owner));
+  if(l.pctOf)sub.push(pctTxt(l));
   if(l.famLine)sub.push(t('from family item')+': '+(D.items[l.famLine]?itemTitle(D.items[l.famLine]):t('family budget')));
   const dr=l.scope!=='personal'&&l.dir!=='in'?famDraw(l):[];if(dr.length)sub.push(t('shared out')+': '+dr.map(x=>nm(x.owner)+' '+money(x.amt)).join(', ')+(sum(dr,x=>x.amt)>l.amt?' ⚠ '+t('more than this item'):''));if(st(l)!=='approved'&&l.by!==actId)sub.push(t('from')+' '+nm(l.by));
   const showBar=st(l)==='approved'&&(phase(l.month)==='execution'||a>0);
@@ -1126,8 +1142,12 @@ const FORMS={
   ${scopeSel(v.scope,v.owner,k)}
   ${giv?`<label class="famonly" ${v.scope==='personal'?'hidden':''}>${t('Whose contribution')}<select name="member">${memberOpts(v.member||actId,t('Whole family'))}</select></label>`:''}
   ${otherSel(t('Category'),'cat',cats,v.cat,v.catOther,true,lk)}
+  ${giv?`<label>${t('How is the amount set?')}<select name="pmode" data-showsel="pctbox">${Object.entries(PMODE).map(([k,l])=>opt(k,t(l),(v.pctOf?.mode||'fixed')===k)).join('')}</select></label>
+  <div class="pctbox" data-v="income inline bline" ${v.pctOf?'':'hidden'}><div class="two"><label>${t('Percentage')} (%)<input type="number" name="pct" min="0" max="100" step="any" inputmode="decimal" value="${v.pctOf?.pct??10}"></label>
+   <label class="pctbox" data-v="inline bline" ${v.pctOf&&v.pctOf.mode!=='income'?'':'hidden'}>${t('Of which item')}<select name="pctLine">${pctLines(v.month,v)}</select></label></div>
+   <p class="mut">${t('The amount is worked out from this month’s planned amounts and updates itself when they change.')}</p></div>`:''}
   ${!inc&&!giv&&!sv?`<label class="allowbox" ${v.cat===ALLOW?'':'hidden'}>${t('Which member receives it')}<select name="member">${memberOpts(v.member)}</select></label>`:''}
-  <div class="two"><label>${t('Amount for the month')} (${cur()})<input type="text" data-money name="amt" min="0" step="any" inputmode="decimal" required value="${v.amt??''}"></label><label>${t('Month')}<input type="month" name="month" value="${esc(v.month)}" required ${i?'readonly':''}></label></div>
+  <div class="two"><label>${t('Amount for the month')} (${cur()})<input type="text" data-money name="amt" min="0" step="any" inputmode="decimal" ${giv?'':'required'} value="${v.amt??''}"></label><label>${t('Month')}<input type="month" name="month" value="${esc(v.month)}" required ${i?'readonly':''}></label></div>
   ${inc?`<label>${t('Who earns it')}<select name="earner">${memberOpts(v.earner,t('The family (joint)'))}</select></label>`
    :giv?'':sv?`<label>${t('Who saves')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label>`
    :`<div class="two"><label>${t('Type')}<select name="pri" id="bPri">${[['Need','Need'],['Want','Want']].map(([k,l])=>opt(k,t(l),k===pri)).join('')}</select></label><label>${t('Who pays')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label></div>`}
@@ -1137,7 +1157,10 @@ const FORMS={
    :i.series?`<label class="chk"><input type="checkbox" name="later" value="1" checked> ${t('Also change the later months')} (${monLabel(later[0])} – ${monLabel(later.at(-1))})</label>`:''):''}`},
   save:async(f,i)=>{const dir=f.get('dir'),g=f.get('group'),sv=f.get('sv')==='1';
    const o={...newItem(i,'budget',f),group:g,dir,month:i?.month||f.get('month'),cat:f.get('cat'),catOther:f.get('cat_o')?.trim()||'',desc:(f.get('desc')||'').trim(),amt:+f.get('amt'),pri:dir==='in'||g==='giving'?'':sv?'Saving':(f.get('pri')||''),payer:f.get('payer')||'',earner:f.get('earner')||'',member:f.get('member')||'',resp:''};
-   if(g==='giving'){if(o.scope==='personal')o.member=o.owner;}
+   if(g==='giving'){if(o.scope==='personal')o.member=o.owner;const pm=f.get('pmode')||'fixed';
+     if(pm==='fixed'){o.pctOf=null;if(!(o.amt>0))throw new Error(t('Enter the amount.'))}
+     else{const pct=+f.get('pct');if(!(pct>0))throw new Error(t('Enter the percentage.'));const b=pm==='income'?null:D.items[f.get('pctLine')];if(pm!=='income'&&!b)throw new Error(t('Choose the item the percentage is taken from.'));
+       o.pctOf={mode:pm,pct,key:b?lineKey(b):'',akey:b?attrKey(b):'',name:b?itemTitle(b):''};o.amt=pctAmt(o)}}
    if(dir!=='in'&&g!=='giving'&&o.cat!==ALLOW)o.member='';
    o.famLine=o.scope==='personal'&&dir!=='in'&&g!=='giving'&&!sv?(f.get('famLine')||''):'';if(o.famLine)o.payer='';
    if(o.cat===ALLOW){if(!o.member)throw new Error(t('Choose the member who receives the allowance.'));o.scope='family';o.owner=''}

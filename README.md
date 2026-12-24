@@ -70,6 +70,9 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 17. Set the family review day under **Family › Change schedule & settings**.
 
 
+## What's new in 2.9.3
+- Giving and contributions can be planned as a fixed amount, a percentage of total income, or a percentage of one income or budget item (e.g. tithe = 10% of income). The amount updates itself while the month is being planned.
+
 ## What's new in 2.9.2
 - **Unspent budget carries forward**: what is left on an item at the end of a month is added to the same item next month, and keeps accumulating into the next year.
 - **Move money between budget items** (Budget › ⇄ Move money): *transfer* (permanent) or *borrow* (listed under Debts until it is returned from another item). Members' moves in the family budget need the household head's approval.
