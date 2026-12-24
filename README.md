@@ -125,6 +125,10 @@ Any change committed to the repository rebuilds the APK and web version automati
 | `.github/workflows/build.yml` | Builds the APK and web version on GitHub |
 | `capacitor.config.json` | Android app settings (name, ID) |
 
+## What's new in 2.9.1
+- Funding a personal budget from the family can repeat every month until December.
+- A personal spending item can say where its money comes from: the person's own purse, or an item already in the family budget (for example the family's "School fees" shared out to each child). Spending recorded against it is charged to that family item, and the family item shows how it is shared out.
+
 ## What's new in 2.9
 - **Debts button in Budget** opens a Debts page with *We owe* and *Owed to us*: plan repayments and expected pay-backs in the planning phase; repay, receive money back and lend money in the execution phase. Part payments stay listed until settled.
 - **Spent on someone outside the family**, with or without refund (refundable amounts go to *Owed to us*). Names of lenders, borrowers and helpers can be picked from a list instead of typed again.
