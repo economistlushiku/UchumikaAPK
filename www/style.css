@@ -202,3 +202,10 @@ select.inline{width:auto;min-height:38px}
 .filters label.chk2{display:inline-flex;align-items:center;gap:6px}
 .filters label.chk2 input{width:18px;height:18px;margin:0}
 .leak{border-left:4px solid var(--amb)}
+/* "!" help marks */
+.hint{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0 4px;border-radius:50%;background:var(--amb);color:#1d2b2c;font:700 12px/1 system-ui,sans-serif;cursor:pointer;vertical-align:middle;flex:none;user-select:none}
+.hint:hover{filter:brightness(1.1)}
+label>.hint{margin-left:6px}
+#hintpop{position:fixed;z-index:9999;background:var(--ink,#1d2b2c);color:#fff;padding:10px 12px;border-radius:10px;font-size:13.5px;line-height:1.4;box-shadow:0 8px 24px #0005}
+.row>.hint,.acts>.hint{align-self:center;margin-left:-2px}
+.lh{display:flex;align-items:center;gap:2px}

@@ -11,6 +11,7 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { firebaseConfig } from './firebase-config.js';
 import { SW } from './i18n.js';
+import { HELP } from './help.js';
 import { initInsights, analyze, memberInsights, makePdf, presetRange } from './insights.js';
 
 /* ================= language & look ================= */
@@ -463,6 +464,15 @@ async function migratePriv(){
 /* ================= render loop ================= */
 let rq=false,held=false;
 function sched(){if(rq)return;rq=true;requestAnimationFrame(()=>{rq=false;render()})}
+// "!" marks: tap to read what a box or button is for
+const helpOf=(k,f)=>HELP[f+'.'+k]||HELP[k];
+function addHints(root,fk){if(!root)return;const mk=k=>`<span class="hint" data-act="hint" data-h="${esc(k)}" role="button" tabindex="0" aria-label="${t('What is this?')}">!</span>`;
+  root.querySelectorAll('input[name],select[name],textarea[name]').forEach(el=>{if(el.type==='hidden')return;const lb=el.closest('label');if(!lb||lb.querySelector('.hint'))return;const nmK=el.name.replace(/^(mb|mn|sp)_.*/,'$1');const k=helpOf(nmK,fk)?(HELP[fk+'.'+nmK]?fk+'.'+nmK:nmK):null;if(!k)return;
+    if(lb.classList.contains('chk'))lb.insertAdjacentHTML('beforeend',mk(k));else{const tn=[...lb.childNodes].find(n=>n.nodeType===3&&n.textContent.trim());if(tn){const sp=document.createElement('span');sp.className='lh';tn.replaceWith(sp);sp.append(tn);sp.insertAdjacentHTML('beforeend',mk(k))}}});
+  root.querySelectorAll('button[data-act]').forEach(b=>{const k=b.dataset.act==='form'?'f:'+b.dataset.f:'a:'+b.dataset.act;if(!HELP[k]||/^a:list/.test(k)||b.closest('#dlg .menu')||b.nextElementSibling?.classList?.contains('hint'))return;b.insertAdjacentHTML('afterend',mk(k))})}
+function showHint(el){const k=el.dataset.h,txt=t(HELP[k]||'');let p=$('#hintpop');if(!p){p=document.createElement('div');p.id='hintpop';p.setAttribute('role','tooltip');document.body.appendChild(p)}
+  p.textContent=txt;p.hidden=false;const r=el.getBoundingClientRect(),w=Math.min(300,innerWidth-20);p.style.width=w+'px';p.style.left=Math.max(10,Math.min(innerWidth-w-10,r.left-w/2))+'px';
+  const top=r.bottom+8;p.style.top=(top+120>innerHeight?Math.max(10,r.top-8-p.offsetHeight):top)+'px'}
 function render(){resetAv();if(ready&&fid&&planning())setTimeout(syncPct,400);
   const ae=document.activeElement;
   if(tab==='chat'&&ae?.id==='chatIn'&&ready&&A()){const box=$('#msgs');if(box){box.innerHTML=chatMsgsHtml();box.scrollTop=box.scrollHeight}return}
@@ -484,7 +494,7 @@ function render(){resetAv();if(ready&&fid&&planning())setTimeout(syncPct,400);
   if(!tabs.some(x=>x[0]===tab))tab='home';
   hdr(true);if(SPACE_TABS.includes(tab))ui.scope=scopeFor(tab);
   $('#tabs').innerHTML=tabs.map(([k,l])=>`<a href="#${k}" ${k===tab?'aria-current="page"':''}>${l}</a>`).join('');
-  v.innerHTML=({home:vHome,approvals:vApprovals,budget:vBudget,giving:vGiving,goals:vGoals,meals:vMeals,stock:vStock,achievements:vAch,reports:vReports,chat:vChat,family:vFamily})[tab]();
+  v.innerHTML=({home:vHome,approvals:vApprovals,budget:vBudget,giving:vGiving,goals:vGoals,meals:vMeals,stock:vStock,achievements:vAch,reports:vReports,chat:vChat,family:vFamily})[tab]();addHints(v,'');
   if(tab==='chat'){const box=$('#msgs');if(box)box.scrollTop=box.scrollHeight;lsSet('uch-read-'+ui.room,String(Date.now()))}
   checkNotify();
 }
@@ -693,7 +703,7 @@ const noCarry=l=>l.dir==='in'||l.cat===ALLOW||!!l.debt||!!l.rec;
 function prevLine(l){const pm=keyOf('month',shiftPeriod('month',l.month+'-01',-1)),k=lineKey(l),ak=attrKey(l);const c=items('budget').filter(x=>x.month===pm&&st(x)==='approved'&&x.id!==l.id);return c.find(x=>lineKey(x)===k)||c.find(x=>attrKey(x)===ak)}
 const moves=()=>Object.values(D.items).filter(x=>x.kind==='move'&&st(x)==='approved');
 const moveIn=l=>sum(moves().filter(m=>m.to===l.id),m=>m.amt),moveOut=l=>sum(moves().filter(m=>m.from===l.id),m=>m.amt);
-function carryIn(l,d=0){if(!l||noCarry(l)||d>36)return 0;const c=avCache(),k='c'+l.id;if(c.has(k))return c.get(k);const p=prevLine(l);const v=p?Math.max(0,lineAvail(p,d+1)-lineSpent(p)):0;c.set(k,v);return v}
+function carryIn(l,d=0){return 0;if(!l||noCarry(l)||d>36)return 0;const c=avCache(),k='c'+l.id;if(c.has(k))return c.get(k);const p=prevLine(l);const v=p?Math.max(0,lineAvail(p,d+1)-lineSpent(p)):0;c.set(k,v);return v}
 function lineAvail(l,d=0){return(Number(l.amt)||0)+carryIn(l,d)+moveIn(l)-moveOut(l)}
 const lineLeft=l=>lineAvail(l)-lineSpent(l);
 const MOVET={transfer:'Transfer',borrow:'Borrow',repay:'Return'};
@@ -748,7 +758,7 @@ function moneyFlow(m,sc,who){const s=budgetStats(m,sc,'general',who),g=budgetSta
   const pgive=g.pout,agive=g.aout+ugive,spent=s.aspend-ugive;
   return{s,g,pgive,agive,spent,ugive,bal:s.pin+s.carry-s.pout-pgive,cash:s.ain-s.aout-g.aout,pall:s.pout+pgive,aall:s.aout+g.aout}}
 function lineCard(l,ro){const a=lineSpent(l),inc=l.dir==='in',giv=l.group==='giving',av=inc?Number(l.amt)||0:lineAvail(l),over=!inc&&a>av,p=av?a/av*100:0,ci=inc?0:carryIn(l),mi=moveIn(l),mo=moveOut(l);
-  const sub=[catLabel(l)];if(!inc&&!giv&&priOf(l)!=='Saving')sub.push(t(priOf(l)));if(l.series)sub.push(t('monthly'));
+  const sub=[catLabel(l)];if(!inc&&!giv&&priOf(l)!=='Saving')sub.push(t(priOf(l)));if(l.series){const f0=items('budget').filter(x=>x.series===l.series).map(x=>x.month).sort()[0];sub.push(f0&&f0<l.month?'↻ '+t('repeating, entered in')+' '+monLabel(f0):'↻ '+t('repeats monthly'))}else sub.push(t('this month only'));
   if(l.member&&(giv||l.cat===ALLOW))sub.push((giv?'':t('for')+' ')+nm(l.member));
   if(inc&&l.earner)sub.push(t('earned by')+' '+nm(l.earner));if(!inc&&!giv&&(l.payer||l.resp))sub.push((priOf(l)==='Saving'?t('saved by'):t('paid by'))+' '+nm(l.payer||l.resp));
   if(l.scope==='personal'&&isAdmin())sub.push(t('personal')+' · '+nm(l.owner));
@@ -1010,7 +1020,7 @@ async function saveFile(name,text){const data='\ufeff'+text;
 function bars(rows,fmt,color){const mx=Math.max(1,...rows.map(r=>Math.max(r[1],r[2]||0)));
   return rows.map(([l,v,v2])=>`<div class="hbar"><span>${esc(l)}</span><div class="tr" style="flex-direction:column;height:${v2!=null?18:12}px;gap:2px;background:none">${v2!=null?`<i style="width:${v2/mx*100}%;background:var(--line);height:8px;border-radius:4px"></i>`:''}<i style="width:${v/mx*100}%;background:${color||'var(--teal)'};height:${v2!=null?8:12}px;border-radius:4px"></i></div><span>${fmt(v)}${v2!=null?' / '+fmt(v2):''}</span></div>`).join('')}
 const catOf=s=>{const l=s.line&&D.items[s.line];return l?catLabel(l):isOther(s.cat)&&s.catOther?s.catOther:t(s.cat||'Other')};
-initInsights({t,money,monLabel,fmtD,today,nm,range,keyOf,shiftPeriod,pd,ymd,addDays,daysTo,sum,uniq,members,actUnits,inter,isOther,PRI,spendVisible,kindOfSpend,items,st,lineSpent,debtLeft,itemTitle,spendName,catOf,lineAvail,lineLeft,lineName,
+initInsights({lineAvail,t,money,monLabel,fmtD,today,nm,range,keyOf,shiftPeriod,pd,ymd,addDays,daysTo,sum,uniq,members,actUnits,inter,isOther,PRI,spendVisible,kindOfSpend,items,st,lineSpent,debtLeft,itemTitle,spendName,catOf,lineAvail,lineLeft,lineName,
   get D(){return D},get actId(){return actId},get fam(){return fam}});
 const insWhose=()=>{const famOK=isAdmin()||acc('reports');const w=ui.ins.whose;if(w==='me'||(famOK&&(w==='family'||D.members[w])))return w;return famOK&&famSp('budget')?'family':'me'};
 const insF=()=>({R:presetRange(ui.ins.p,month,ui.ins.from,ui.ins.to),whose:insWhose(),type:ui.ins.type,cat:ui.ins.cat,unplanned:ui.ins.unplanned});
@@ -1031,6 +1041,7 @@ function vInsights(){
   ${A.loansIn||A.repaidToUs||A.extGift?`<p class="sec mut">${[A.loansIn?t('Money in includes borrowed money')+': '+money(A.loansIn):'',A.repaidToUs?t('Money paid back to us')+': '+money(A.repaidToUs):'',A.extGift?t('Paid for us by people outside the family (not our money)')+': '+money(A.extGift):''].filter(Boolean).join(' · ')}</p>`:''}
   ${sec(t('Where money may be leaking'),A.leaks.length?`<div class="list">${A.leaks.map(l=>`<div class="item leak"><div class="t"><div><b>${esc(l.title)}</b><div class="mut">${esc(l.detail)}</div></div><div class="amt">${money(l.amt)}</div></div></div>`).join('')}</div>`:empty(t('No leaks found in this period. Well done.')))}
   ${sec(t('Suggestions to cut costs and save more'),`<ul class="steps">${(A.sug.length?A.sug:[t('Keep recording every spending so the family sees where the money goes.')]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`)}
+  ${A.unspent.length?sec(t('Money left unspent in budget items'),`<div class="list">${A.unspent.slice(0,10).map(x=>`<div class="item"><div class="t"><div><b>${esc(itemTitle(x.l))}</b><div class="mut">${monLabel(x.l.month)} · ${t('budget')} ${money(lineAvail(x.l))} · ${t('spent')} ${money(lineSpent(x.l))}</div></div><div class="amt">${money(x.left)}</div></div></div>`).join('')}</div><p class="mut">${t('Unspent money is not carried forward in the Budget tab; decide at the review whether it goes to savings or next month’s plan.')}</p>`):''}
   ${sec(t('Where the money goes'),A.cats.length?`<div class="card">${bars(A.cats.slice(0,12),money)}</div>`:empty(t('No spending recorded.')))}
   ${A.tSpend?sec(t('Needs, wants and savings'),`<div class="card">${donut([[t('Needs'),A.needs,'var(--teal)'],[t('Wants'),A.wants,'var(--amb)'],[t('Savings'),A.tSaved,'var(--ok)'],[t('Giving'),A.tGive,'var(--plum)']],t('Spending by type'))}</div>`):''}
   ${sec(t('Highest spending'),A.top.length?spendTable(A.top):empty(t('No spending recorded.')))}
@@ -1160,10 +1171,10 @@ const FORMS={
    <p class="mut">${t('The amount is worked out from this month’s planned amounts and updates itself when they change.')}</p></div>`:''}
   ${!inc&&!giv&&!sv?`<label class="allowbox" ${v.cat===ALLOW?'':'hidden'}>${t('Which member receives it')}<select name="member">${memberOpts(v.member)}</select></label>`:''}
   <div class="two"><label>${t('Amount for the month')} (${cur()})<input type="text" data-money name="amt" min="0" step="any" inputmode="decimal" ${giv?'':'required'} value="${v.amt??''}"></label><label>${t('Month')}<input type="month" name="month" value="${esc(v.month)}" required ${i?'readonly':''}></label></div>
-  ${inc?`<label>${t('Who earns it')}<select name="earner">${memberOpts(v.earner,t('The family (joint)'))}</select></label>`
-   :giv?'':sv?`<label>${t('Who saves')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label>`
-   :`<div class="two"><label>${t('Type')}<select name="pri" id="bPri">${[['Need','Need'],['Want','Want']].map(([k,l])=>opt(k,t(l),k===pri)).join('')}</select></label><label>${t('Who pays')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label></div>`}
-  ${!inc&&!giv&&!sv?`<label class="peronly" ${v.scope==='personal'?'':'hidden'}>${t('Paid from')}<select name="famLine">${opt('',t('My personal purse'),!v.famLine)}${famItems(v.month).map(l=>opt(l.id,t('Family budget item')+': '+itemTitle(l)+' · '+money(l.amt)+(famDraw(l).filter(x=>x.id!==v.id).length?' ('+t('shared out')+' '+money(sum(famDraw(l).filter(x=>x.id!==v.id),x=>x.amt))+')':''),l.id===v.famLine)).join('')}</select></label>`:''}
+  ${inc?`<label class="famonly" ${v.scope==='personal'?'hidden':''}>${t('Who earns it')}<select name="earner">${memberOpts(v.earner,t('The family (joint)'))}</select></label>`
+   :giv?'':sv?`<label class="famonly" ${v.scope==='personal'?'hidden':''}>${t('Who saves')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label>`
+   :`<div class="two"><label>${t('Type')}<select name="pri" id="bPri">${[['Need','Need'],['Want','Want']].map(([k,l])=>opt(k,t(l),k===pri)).join('')}</select></label><label class="famonly" ${v.scope==='personal'?'hidden':''}>${t('Who pays')}<select name="payer">${memberOpts(v.payer||v.resp,t('Family purse'))}</select></label></div>`}
+  ${!inc&&!giv&&!sv?`<label class="peronly" ${v.scope==='personal'?'':'hidden'}>${t('Who pays for it?')}<select name="famLine">${opt('',t('My own money'),!v.famLine)}${famItems(v.month).map(l=>opt(l.id,t('The family — budget item')+': '+itemTitle(l)+' · '+money(l.amt)+(famDraw(l).filter(x=>x.id!==v.id).length?' ('+t('shared out')+' '+money(sum(famDraw(l).filter(x=>x.id!==v.id),x=>x.amt))+')':''),l.id===v.famLine)).join('')}</select></label>`:''}
   <label>${t('Description (optional)')}<input name="desc" maxlength="80" value="${esc(v.desc)}"></label>
   ${planM&&later.length?(!i?`<label class="chk"><input type="checkbox" name="rpt" value="1"> ${t('Repeat every month until')} ${monLabel(later.at(-1))}</label>`
    :i.series?`<label class="chk"><input type="checkbox" name="later" value="1" checked> ${t('Also change the later months')} (${monLabel(later[0])} – ${monLabel(later.at(-1))})</label>`:''):''}`},
@@ -1257,14 +1268,15 @@ const FORMS={
    const sp0=scopeFor(k);return`
   <input type="hidden" name="dir" value="${inc?'in':'out'}">
   <input type="hidden" name="sv" value="${sv?1:''}">
-  <label>${inc?t('Income item'):giving?t('Contribution'):sv?t('Saving item'):t('Budget item')}<select name="line" data-toggle-line="1">${ls.map(l=>opt(l.id,itemTitle(l)+(l.member?' · '+nm(l.member):'')+(l.scope==='personal'?' · '+nm(l.owner):'')+(inc?'':' · '+t('left')+' '+money(lineLeft(l))))).join('')}${opt('',t('Not in the plan'))}</select></label>
+  <label>${inc?t('Income item'):giving?t('Contribution'):sv?t('Saving item'):t('Budget item')}<select name="line" data-toggle-line="1">${ls.map(l=>opt(l.id,itemTitle(l)+(l.member?' · '+nm(l.member):'')+(l.scope==='personal'?(l.owner===actId?' · '+t('my personal'):' · '+nm(l.owner)+' ('+t('personal')+')'):'')+(inc?'':' · '+t('left')+' '+money(lineLeft(l))))).join('')}${opt('',t('Not in the plan'))}</select></label>
   <label>${inc?t('Details (optional)'):t('What exactly? (e.g. electricity, cooking gas)')}<input name="what" maxlength="80"></label>
   <label>${t('Amount')} (${cur()})<input type="text" data-money name="amt" min="0" step="any" inputmode="decimal" required></label>
   <div class="two"><label>${t('Date')}<input type="date" name="date" required value="${d}"></label><label>${t('Time')}<input type="time" name="time" value="${nowT}"></label></div>
   ${isAdmin()?`<label>${inc?t('Who earned it'):sv?t('Who saved'):t('Who paid')}<select name="for">${memberOpts(actId)}</select></label>`:''}
   <div class="unplanned" ${ls.length?'hidden':''}>${(()=>{const lk=giving?'giv':inc?'in':sv?'sav':'out';return otherSel(t('Category'),'cat',listOf(lk,sp0),giving?'Offering':inc?'Other income':sv?'Savings':'Food & groceries','',true,lk)})()}
-  ${famSp(k)&&perSp(k)?`<label>${t('Family or personal?')}<select name="personal" data-perbox="1">${opt('0',t('Family'),sp0==='family')}${opt('1',t('Personal'),sp0==='personal')}</select></label>`:`<input type="hidden" name="personal" value="${sp0==='personal'?1:0}">`}
-  ${!inc&&!giving&&!sv&&famItems(month).some(l=>st(l)==='approved')?`<label class="pfrombox" ${sp0==='personal'?'':'hidden'}>${t('Paid from')}<select name="pfrom">${opt('',t('My personal purse'))}${famItems(month).filter(l=>st(l)==='approved').map(l=>opt(l.id,t('Family budget item')+': '+itemTitle(l)+' · '+t('left')+' '+money(lineLeft(l)))).join('')}</select></label>`:''}
+  ${(()=>{const o=[];if(famSp(k))o.push(['fam',t('Family money')]);if(perSp(k))o.push(['own',t('My own money')]);
+     if(perSp(k)&&!inc&&!giving&&!sv)famItems(month).filter(l=>st(l)==='approved').forEach(l=>o.push(['fl:'+l.id,t('The family — budget item')+': '+itemTitle(l)+' · '+t('left')+' '+money(lineLeft(l))]));
+     const def=sp0==='personal'?'own':'fam';return`<input type="hidden" name="personal" value="${def==='own'?1:0}"><input type="hidden" name="pfrom" value="">`+(o.length>1?`<label>${inc?t('Whose income is it?'):t('Whose money paid?')}<select name="paysrc" data-act-change="paysrc">${o.map(([v,l])=>opt(v,l,v===def)).join('')}</select></label>`:'')})()}
   ${inc?'':`<label class="whybox">${t('Why was this not in the plan?')}<input name="reason" maxlength="200"></label>`}</div>
   ${inc?`<label class="chk"><input type="checkbox" name="isloan" value="1" data-tog="loanbox"> ${t('This money is a loan — it must be paid back')}</label>
   <div class="loanbox" hidden><label>${t('Lent by (name)')}<input name="lender" maxlength="80" list="people" autocomplete="off"></label></div>`
@@ -1590,7 +1602,7 @@ function openForm(kind,arg,extra={}){
   curForm={kind,arg};
   $('#dlg').innerHTML=`<h2 id="dlgT">${esc(F.t(it,extra))}</h2><form id="dlgF" novalidate>${F.h(it,extra)}${peopleList()}<div class="err" id="dlgE"></div><div class="foot"><button type="button" data-act="close">${F.noSave?t('Close'):t('Cancel')}</button>${F.noSave?'':`<button class="pri" type="submit">${esc(F.ok?F.ok(it):t('Save'))}</button>`}</div></form>`;
   $('#ov').hidden=false;setTimeout(()=>$('#dlgF')?.querySelector('input:not([type=hidden]):not([readonly]),select,textarea')?.focus(),30);
-  syncSrc();$('#dlgF').querySelectorAll('[data-money]').forEach(x=>{if(x.value)x.value=fmtMoneyIn(x.value)});
+  syncSrc();addHints($('#dlg'),kind);$('#dlgF').querySelectorAll('[data-money]').forEach(x=>{if(x.value)x.value=fmtMoneyIn(x.value)});
   $('#dlgF').onsubmit=async e=>{e.preventDefault();const fm=e.target;
     if(!fm.checkValidity()){fm.reportValidity();return}
     const mons=[...fm.querySelectorAll('[data-money]')],keep=mons.map(x=>x.value);mons.forEach(x=>x.value=x.value.replace(/,/g,''));const fd=new FormData(fm);mons.forEach((x,k)=>x.value=keep[k]);const err=F.check?.(fd);if(err){$('#dlgE').textContent=err;return}
@@ -1617,7 +1629,9 @@ async function listChange(k,name,op,scope){const personal=k!=='pos'&&scope==='pe
   await put('items',o.id,o);return o}
 /* ================= actions ================= */
 document.addEventListener('click',async e=>{
+  const hp=$('#hintpop');if(hp&&!hp.hidden&&!e.target.closest('.hint'))hp.hidden=true;
   const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
+  if(a==='hint'){e.preventDefault();e.stopPropagation();showHint(b);return}
   if(b.tagName==='A'&&a==='close'){closeForm();return}
   if(b.closest('#dlg .menu'))closeForm();
   try{switch(a){
@@ -1704,6 +1718,7 @@ document.addEventListener('change',e=>{
   if(el.dataset.perbox){const b=f.querySelector('.pfrombox');if(b)b.hidden=el.value!=='1'}
   if(el.dataset.tog)f.querySelectorAll('.'+el.dataset.tog).forEach(x=>x.hidden=!el.checked);
   if(el.dataset.showsel)f.querySelectorAll('.'+el.dataset.showsel).forEach(x=>x.hidden=!x.dataset.v.split(' ').includes(el.value));
+  if(el.dataset.actChange==='paysrc'){const v=el.value;f.querySelector('[name=personal]').value=v==='fam'?'0':'1';f.querySelector('[name=pfrom]').value=v.startsWith('fl:')?v.slice(3):''}
   if(el.dataset.actChange==='recpick'){const d=D.debts[el.value];if(d){f.querySelector('[name=amt]').value=fmtMoneyIn(String(debtLeft(d)));f.querySelector('#recLine').innerHTML=recLines(d,d.scope==='personal'?'personal':'family')}}
   if(el.dataset.actChange==='debtpick'){const d=D.debts[el.value];if(d){f.querySelector('[name=amt]').value=fmtMoneyIn(debtLeft(d));f.querySelector('#payLine').innerHTML=payLines(d,d.scope==='personal'?'personal':'family')}}
   if(el.dataset.toggleInactive){f.querySelector('.actbox').hidden=el.value==='1'}

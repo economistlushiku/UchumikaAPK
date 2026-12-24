@@ -75,6 +75,7 @@ export function analyze(F) {
   const lineOK = (l) => F.whose === 'family' ? l.scope !== 'personal' : F.whose === 'me' ? l.scope === 'personal' && l.owner === actId : l.scope === 'personal' && l.owner === mine;
   const lines = items('budget').filter((l) => months.includes(l.month) && st(l) === 'approved' && lineOK(l));
   const pIn = sum(lines.filter((l) => l.dir === 'in'), (l) => l.amt), pOut = sum(lines.filter((l) => l.dir !== 'in'), (l) => l.amt);
+  const unspent = lines.filter((l) => l.dir !== 'in').map((l) => ({ l, left: X.lineAvail(l) - lineSpent(l) })).filter((x) => x.left > 0).sort((a, b) => b.left - a.left), tUnspent = sum(unspent, (x) => x.left);
   const pGive = sum(lines.filter((l) => l.group === 'giving'), (l) => l.amt), tHelp = sum(out.filter((s) => s.act), (s) => s.amt);
   // where the money goes
   const byCat = {}; spendOnly.forEach((s) => { const k = catOf(s); byCat[k] = (byCat[k] || 0) + s.amt; });
@@ -135,6 +136,7 @@ export function analyze(F) {
   if (tSpend > 0 && wants / tSpend > 0.3) sug.push(X.t('Wants are') + ' ' + pctS(wants, tSpend) + ' ' + X.t('of spending (guide: 30%). Reducing wants to 30% frees') + ' ' + fmtK(wants - 0.3 * tSpend) + '.');
   const cuts = cats.filter(([k]) => PRI[k] !== 'Need' || ['Food & groceries', 'Airtime & internet', 'Transport', 'Utilities (power, water, gas)', 'Fuel & vehicle running'].includes(k)).slice(0, 4);
   cuts.forEach(([k, v]) => sug.push(X.t('Cut') + ' ' + k + ' ' + X.t('by 15% to save') + ' ' + fmtK(v * 0.15) + ' ' + X.t('per period') + '. ' + (TIPS[k] ? X.t(TIPS[k]) : '')));
+  if (tUnspent > 0) sug.push(X.t('Money left unspent in budget items') + ': ' + fmtK(tUnspent) + '. ' + X.t('Move it to savings or use it to plan next month — it is not carried forward automatically.'));
   if (tUnpl > tSpend * 0.1) sug.push(X.t('Plan ahead: put recurring unplanned items into next month’s budget so they stop surprising you.'));
   if (over.length) sug.push(X.t('Either raise the budget for') + ' ' + over.slice(0, 2).map((x) => X.itemTitle(x.l)).join(', ') + ' ' + X.t('to match reality, or control that spending more closely.'));
   underB.slice(0, 3).forEach((x) => sug.push(X.t('Raise the budget for') + ' ' + X.itemTitle(x.l) + ' ' + X.t('by about') + ' ' + fmtK(x.amt) + ' — ' + X.t('it needed money from other items.')));
@@ -156,7 +158,7 @@ export function analyze(F) {
     const u = acts.map((a) => actUnits(a, R, who)); const tu = sum(u, (x) => x.units), td = sum(u, (x) => x.done);
     tasks = { units: tu, done: td };
   }
-  return { moves, underB, overB, tLent: T(lentOut), F, R, rec, ok, pend, ext, extGift, tIn, tEarned, loansIn: T(loansIn), repaidToUs: T(repaidToUs), tOut, tSaved, tSpend, tGive, needs, wants, pIn, pOut, cats, byMember, top, leaks, sug, recv, owe, tRecv, tOwe, over, tasks, tUnpl };
+  return { unspent, tUnspent, pGive, tHelp, moves, underB, overB, tLent: T(lentOut), F, R, rec, ok, pend, ext, extGift, tIn, tEarned, loansIn: T(loansIn), repaidToUs: T(repaidToUs), tOut, tSaved, tSpend, tGive, needs, wants, pIn, pOut, cats, byMember, top, leaks, sug, recv, owe, tRecv, tOwe, over, tasks, tUnpl };
 }
 
 // short suggestions for one member (family view, for the household head)
@@ -223,6 +225,7 @@ export async function makePdf(A, opts) {
     if (A.owe.length) table([t('We owe'), t('What'), t('Since'), t('Still owed')], A.owe.map((d) => [d.creditor, d.what || '', fmtD(d.date), money(X.debtLeft(d))]), { cols: { 3: { halign: 'right' } } });
     if (A.recv.length) table([t('Owed to us by'), t('What'), t('Since'), t('Still owed')], A.recv.map((d) => [d.creditor, d.what || '', fmtD(d.date), money(X.debtLeft(d))]), { cols: { 3: { halign: 'right' } } });
   }
+  if (A.unspent.length) { h1(t('Money left unspent in budget items')); table([t('Budget line'), t('Month'), t('Budget'), t('Spent'), t('Left')], A.unspent.slice(0, 25).map((x) => [X.itemTitle(x.l), X.monLabel(x.l.month), money(X.lineAvail(x.l)), money(X.lineSpent(x.l)), money(x.left)]), { cols: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } }); }
   if (A.over.length) { h1(t('Budget lines above budget')); table([t('Budget line'), t('Budget'), t('Spent'), t('Over')], A.over.map((x) => [X.itemTitle(x.l), money(X.lineAvail(x.l)), money(X.lineSpent(x.l)), money(x.by)]), { cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } }); }
   if (A.moves.length) { h1(t('Money moved between budget items'));
     table([t('Month'), t('Type'), t('From'), t('To'), t('Amount'), t('Returned')], A.moves.map((x) => { const d = Object.values(X.D.debts).find((y) => y.move === x.id); return [monLabel(x.month), t(x.type === 'borrow' ? 'Borrow' : x.type === 'repay' ? 'Return' : 'Transfer'), X.lineName(x.from), X.lineName(x.to), money(x.amt), x.type === 'borrow' ? (d ? (X.debtLeft(d) <= 0 ? t('Yes') : t('Not yet') + ' (' + money(X.debtLeft(d)) + ')') : '-') : '']; }), { cols: { 4: { halign: 'right' } } }); }
