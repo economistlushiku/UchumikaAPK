@@ -40,7 +40,7 @@ export function presetRange(p, month, from, to) {
   if (p === 'quarter') return range('quarter', keyOf('quarter', month + '-01'));
   if (p === 'year') return range('year', month.slice(0, 4));
   if (p === 'custom' && from && to && to >= from) return [from, to];
-  if (p === 'ytd') return [month.slice(0, 4) + '-01-01', today()];
+  if (p === 'ytd') return [month.slice(0, 4) + '-01-01', range('month', month)[1]];
   return range('month', month);
 }
 function prevRange(R) {
@@ -89,7 +89,16 @@ export function analyze(F) {
     const ut = Object.entries(uc).sort((a, b) => b[1] - a[1]).slice(0, 3);
     leaks.push({ k: 'unplanned', title: X.t('Spending that was not in the plan'), amt: tUnpl, detail: pctS(tUnpl, tSpend) + ' ' + X.t('of spending') + ' · ' + ut.map(([k, v]) => k + ' ' + fmtK(v)).join(', ') });
   }
-  const over = lines.filter((l) => l.dir !== 'in' && l.group !== 'giving' && lineSpent(l) > l.amt).map((l) => ({ l, by: lineSpent(l) - l.amt })).sort((a, b) => b.by - a.by);
+  const { lineAvail, lineLeft } = X;
+  const over = lines.filter((l) => l.dir !== 'in' && l.group !== 'giving' && lineSpent(l) > lineAvail(l)).map((l) => ({ l, by: lineSpent(l) - lineAvail(l) })).sort((a, b) => b.by - a.by);
+  // money moved between budget items: who needed more (under-budgeted) and who had too much (over-budgeted)
+  const moveOK = (x) => F.whose === 'family' ? x.scope !== 'personal' : F.whose === 'me' ? x.scope === 'personal' && x.owner === actId : x.scope === 'personal' && x.owner === mine;
+  const moves = Object.values(D.items).filter((x) => x.kind === 'move' && st(x) === 'approved' && months.includes(x.month) && moveOK(x)).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const recvd = {}, gave = {}; moves.filter((x) => x.type !== 'repay').forEach((x) => { recvd[x.to] = (recvd[x.to] || 0) + x.amt; gave[x.from] = (gave[x.from] || 0) + x.amt; });
+  const underB = Object.entries(recvd).map(([id, a]) => ({ l: D.items[id], amt: a })).filter((x) => x.l).sort((a, b) => b.amt - a.amt);
+  const curM = X.today().slice(0, 7);
+  const overB = lines.filter((l) => l.dir !== 'in' && l.cat !== 'Allowance to a family member' && !l.debt && !l.rec && (l.month < curM || gave[l.id]))
+    .map((l) => ({ l, left: l.month < curM ? Math.max(0, lineLeft(l)) : 0, gave: gave[l.id] || 0 })).filter((x) => x.gave > 0 || (x.left > 0 && x.left >= 0.25 * Math.max(1, lineAvail(x.l)))).sort((a, b) => b.left + b.gave - a.left - a.gave);
   if (over.length) leaks.push({ k: 'over', title: X.t('Budget lines spent above their budget'), amt: sum(over, (x) => x.by), detail: over.slice(0, 4).map((x) => X.itemTitle(x.l) + ' +' + fmtK(x.by)).join(', ') });
   const noRef = out.filter((s) => s.forOther && !s.forOther.refund);
   if (noRef.length) { const by = {}; noRef.forEach((s) => by[s.forOther.name] = (by[s.forOther.name] || 0) + s.amt); leaks.push({ k: 'support', title: X.t('Money spent on people outside the family (no refund)'), amt: T(noRef), detail: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => k + ' ' + fmtK(v)).join(', ') }); }
@@ -111,6 +120,7 @@ export function analyze(F) {
   const pc = {}; prev.forEach((s) => { const k = catOf(s); pc[k] = (pc[k] || 0) + s.amt; });
   const grow = cats.filter(([k, v]) => pc[k] > 0 && v > pc[k] * 1.25 && v - pc[k] > tSpend * 0.05).map(([k, v]) => [k, v, pc[k]]);
   grow.forEach(([k, v, p]) => leaks.push({ k: 'grow', title: X.t('Spending went up') + ': ' + k, amt: v - p, detail: fmtK(p) + ' → ' + fmtK(v) + ' (+' + Math.round((v / p - 1) * 100) + '%)' }));
+  if (underB.length) leaks.push({ k: 'under', title: X.t('Items that needed money from other items (under-budgeted)'), amt: sum(underB, (x) => x.amt), detail: underB.slice(0, 4).map((x) => X.itemTitle(x.l) + ' +' + fmtK(x.amt)).join(', ') });
   const extGift = T(ext.filter((s) => !s.ext.loan));
   // suggestions
   const sug = [];
@@ -126,6 +136,10 @@ export function analyze(F) {
   cuts.forEach(([k, v]) => sug.push(X.t('Cut') + ' ' + k + ' ' + X.t('by 15% to save') + ' ' + fmtK(v * 0.15) + ' ' + X.t('per period') + '. ' + (TIPS[k] ? X.t(TIPS[k]) : '')));
   if (tUnpl > tSpend * 0.1) sug.push(X.t('Plan ahead: put recurring unplanned items into next month’s budget so they stop surprising you.'));
   if (over.length) sug.push(X.t('Either raise the budget for') + ' ' + over.slice(0, 2).map((x) => X.itemTitle(x.l)).join(', ') + ' ' + X.t('to match reality, or control that spending more closely.'));
+  underB.slice(0, 3).forEach((x) => sug.push(X.t('Raise the budget for') + ' ' + X.itemTitle(x.l) + ' ' + X.t('by about') + ' ' + fmtK(x.amt) + ' — ' + X.t('it needed money from other items.')));
+  if (overB.length) sug.push(X.t('Lower the budget for') + ' ' + overB.slice(0, 3).map((x) => X.itemTitle(x.l)).join(', ') + ' ' + X.t('or move what is left over to savings — these items had more than they needed.'));
+  const intern = owe.filter((d) => d.kind === 'internal');
+  if (intern.length) sug.push(X.t('Return the money borrowed between budget items') + ' (' + fmtK(sum(intern, debtLeft)) + '): ' + intern.slice(0, 3).map((d) => d.creditor).join(', ') + '.');
   if (tRecv > 0) sug.push(X.t('Follow up money owed to you') + ' (' + fmtK(tRecv) + ') ' + X.t('and agree pay-back dates. Plan the expected repayments in the budget.'));
   if (tOwe > 0) sug.push(X.t('Debts still to pay') + ': ' + fmtK(tOwe) + '. ' + X.t('Plan a fixed repayment each month, starting with the oldest or most expensive.'));
   if (noRef.length) sug.push(X.t('Set a monthly limit for support to people outside the family.'));
@@ -141,7 +155,7 @@ export function analyze(F) {
     const u = acts.map((a) => actUnits(a, R, who)); const tu = sum(u, (x) => x.units), td = sum(u, (x) => x.done);
     tasks = { units: tu, done: td };
   }
-  return { tLent: T(lentOut), F, R, rec, ok, pend, ext, extGift, tIn, tEarned, loansIn: T(loansIn), repaidToUs: T(repaidToUs), tOut, tSaved, tSpend, tGive, needs, wants, pIn, pOut, cats, byMember, top, leaks, sug, recv, owe, tRecv, tOwe, over, tasks, tUnpl };
+  return { moves, underB, overB, tLent: T(lentOut), F, R, rec, ok, pend, ext, extGift, tIn, tEarned, loansIn: T(loansIn), repaidToUs: T(repaidToUs), tOut, tSaved, tSpend, tGive, needs, wants, pIn, pOut, cats, byMember, top, leaks, sug, recv, owe, tRecv, tOwe, over, tasks, tUnpl };
 }
 
 // short suggestions for one member (family view, for the household head)
@@ -207,7 +221,11 @@ export async function makePdf(A, opts) {
     if (A.owe.length) table([t('We owe'), t('What'), t('Since'), t('Still owed')], A.owe.map((d) => [d.creditor, d.what || '', fmtD(d.date), money(X.debtLeft(d))]), { cols: { 3: { halign: 'right' } } });
     if (A.recv.length) table([t('Owed to us by'), t('What'), t('Since'), t('Still owed')], A.recv.map((d) => [d.creditor, d.what || '', fmtD(d.date), money(X.debtLeft(d))]), { cols: { 3: { halign: 'right' } } });
   }
-  if (A.over.length) { h1(t('Budget lines above budget')); table([t('Budget line'), t('Budget'), t('Spent'), t('Over')], A.over.map((x) => [X.itemTitle(x.l), money(x.l.amt), money(X.lineSpent(x.l)), money(x.by)]), { cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } }); }
+  if (A.over.length) { h1(t('Budget lines above budget')); table([t('Budget line'), t('Budget'), t('Spent'), t('Over')], A.over.map((x) => [X.itemTitle(x.l), money(X.lineAvail(x.l)), money(X.lineSpent(x.l)), money(x.by)]), { cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } }); }
+  if (A.moves.length) { h1(t('Money moved between budget items'));
+    table([t('Month'), t('Type'), t('From'), t('To'), t('Amount'), t('Returned')], A.moves.map((x) => { const d = Object.values(X.D.debts).find((y) => y.move === x.id); return [monLabel(x.month), t(x.type === 'borrow' ? 'Borrow' : x.type === 'repay' ? 'Return' : 'Transfer'), X.lineName(x.from), X.lineName(x.to), money(x.amt), x.type === 'borrow' ? (d ? (X.debtLeft(d) <= 0 ? t('Yes') : t('Not yet') + ' (' + money(X.debtLeft(d)) + ')') : '-') : '']; }), { cols: { 4: { halign: 'right' } } }); }
+  if (A.underB.length) { h1(t('Under-budgeted items')); table([t('Budget item'), t('Planned'), t('Received from other items')], A.underB.map((x) => [X.itemTitle(x.l), money(x.l.amt), money(x.amt)]), { cols: { 1: { halign: 'right' }, 2: { halign: 'right' } } }); }
+  if (A.overB.length) { h1(t('Over-budgeted items')); table([t('Budget item'), t('Planned'), t('Given to other items'), t('Left unspent')], A.overB.map((x) => [X.itemTitle(x.l) + ' (' + monLabel(x.l.month) + ')', money(x.l.amt), money(x.gave), money(x.left)]), { cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } }); }
   if (A.tasks && A.tasks.units) { h1(t('Tasks')); p(t('Tasks done') + ': ' + A.tasks.done + ' / ' + A.tasks.units + ' (' + pctS(A.tasks.done, A.tasks.units) + ')'); }
   if (opts.goals?.length) { h1(t('Goals')); table([t('Goal'), t('Deadline'), t('Progress')], opts.goals); }
   if (opts.members?.length) {

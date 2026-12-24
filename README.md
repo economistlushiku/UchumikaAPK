@@ -70,6 +70,11 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 17. Set the family review day under **Family › Change schedule & settings**.
 
 
+## What's new in 2.9.2
+- **Unspent budget carries forward**: what is left on an item at the end of a month is added to the same item next month, and keeps accumulating into the next year.
+- **Move money between budget items** (Budget › ⇄ Move money): *transfer* (permanent) or *borrow* (listed under Debts until it is returned from another item). Members' moves in the family budget need the household head's approval.
+- **Reports** list all transfers and borrowings and show under-budgeted items (needed money from others) and over-budgeted items (gave money away or left money unspent), with suggestions.
+
 ## What's new in version 2
 
 - **⚙️ Settings** (gear icon): language (English / Kiswahili), colour and light/dark look, phone reminders, account. Heads also set the family review routine (daily; weekly with day; monthly with date; quarterly with month, date and time), currency, extra stock categories, and — head only — an **assistant household head** who can do everything on the head's behalf.
