@@ -209,3 +209,4 @@ label>.hint{margin-left:6px}
 #hintpop{position:fixed;z-index:9999;background:var(--ink,#1d2b2c);color:#fff;padding:10px 12px;border-radius:10px;font-size:13.5px;line-height:1.4;box-shadow:0 8px 24px #0005}
 .row>.hint,.acts>.hint{align-self:center;margin-left:-2px}
 .lh{display:flex;align-items:center;gap:2px}
+.warnbox{border-left:4px solid var(--amb);background:color-mix(in srgb,var(--amb) 12%,var(--card,#fff))}.warnbox h3{margin-top:0}

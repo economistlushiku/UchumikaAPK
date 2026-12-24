@@ -12,6 +12,7 @@ import { Share } from '@capacitor/share';
 import { firebaseConfig } from './firebase-config.js';
 import { SW } from './i18n.js';
 import { HELP } from './help.js';
+import { RULES } from './rules.js';
 import { initInsights, analyze, memberInsights, makePdf, presetRange } from './insights.js';
 
 /* ================= language & look ================= */
@@ -157,6 +158,7 @@ const GUARDED=['items','spend','logs','transfers','cook','stock','moves','reques
 const D={chats:{}};COLS.forEach(c=>D[c]={});
 /* Private personal space: records a person keeps for themself live in families/{fid}/priv, readable only by them
    (not even by the heads). SH = shared records, PV = my private records; D = both merged. */
+let rulesOld=false;
 const SH={},PV={};COLS.forEach(c=>{SH[c]={};PV[c]={}});let privOK=false;
 const mergeD=c=>{D[c]={...SH[c],...PV[c]};if(typeof resetAv==='function')resetAv()};
 let user=null,link=null,fam=null,fid=null,myMid=null,actId=null,ready=false,failMsg='',unsubs=[],authView='signin';
@@ -442,7 +444,7 @@ async function openFamily(target,my){const u=user;
   unsubs.push(onSnapshot(query(collection(db,'families',fid,'priv'),where('owner','==',myMid)),{includeMetadataChanges:true},s=>{COLS.forEach(c=>PV[c]={});let np=0;
     s.docs.forEach(d=>{const o={...d.data(),id:d.id,priv:true};if(PV[o.col])PV[o.col][d.id]=o;if(d.metadata.hasPendingWrites)np++});pend.priv=np;
     if(!s.metadata.fromCache&&!privOK){privOK=true;lsSet('uch-privok-'+fid,'1');setTimeout(migratePriv,1500)}COLS.forEach(mergeD);if(ready)sched()},
-    e=>{privOK=false;lsSet('uch-privok-'+fid,null);console.warn('priv',e.message)}));
+    e=>{privOK=false;lsSet('uch-privok-'+fid,null);if(e.code==='permission-denied'){rulesOld=true;if(ready)sched()}console.warn('priv',e.message)}));
   const chatBase=collection(db,'families',fid,'chats');const part={fam:{},priv:{}};const merge=()=>{D.chats={...part.fam,...part.priv};if(ready)sched()};
   unsubs.push(onSnapshot(query(chatBase,where('room','==','family')),s=>{part.fam={};s.docs.forEach(d=>part.fam[d.id]={...d.data(),id:d.id});merge()},()=>{}));
   unsubs.push(onSnapshot(query(chatBase,where('readers','array-contains',myMid)),s=>{part.priv={};s.docs.forEach(d=>part.priv[d.id]={...d.data(),id:d.id});merge()},()=>{}));
@@ -645,9 +647,16 @@ async function deleteAccount(pw){
   await deleteUser(u);authView='signin';toast(t('Your account has been deleted.'))}
 
 /* ================= HOME ================= */
+// The Firebase security rules must be the current ones for Debts and private personal spaces to work.
+const rulesCard=()=>!rulesOld?'':isAdmin()?`<div class="sec card warnbox"><h3>⚠ ${t('One step needed: update the security rules in Firebase')}</h3>
+  <p>${t('Debts, lending, money owed to you and private personal spaces need the newer security rules. Until they are published, saving these shows “You do not have permission to do this”.')}</p>
+  <ol class="steps"><li>${t('Tap “Copy the rules” below.')}</li><li>${t('Open console.firebase.google.com and sign in with the Google account that owns the Uchumika project.')}</li><li>${t('Open the project uchumika-1b714 › Firestore Database › Rules.')}</li><li>${t('Delete all the text there, paste the copied rules and press Publish.')}</li><li>${t('Come back here and tap “Check again”.')}</li></ol>
+  <div class="row"><button class="pri" data-act="copyrules">${t('Copy the rules')}</button><button data-act="rulescheck">${t('Check again')}</button></div></div>`
+  :`<div class="sec card warnbox"><p>⚠ ${t('Debts and private personal spaces are not ready yet: the household head must update the security rules in Firebase (see the Home page on the head’s phone).')}</p></div>`;
 function vHome(){
   const a=A(),d=today(),out=[];
   out.push(`<div class="sec"><h2>${t('Habari')}, ${esc(a.name)}</h2><p class="mut" style="margin:4px 0 14px">${esc(posTxt(a))}${a.id===fam.headMid?' · '+t('Household head'):a.id===fam.deputyMid?' · '+t('Assistant head'):''} · ${fmtD(d,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p>${phaseBanner()}</div>`);
+  if(rulesOld)out.push(rulesCard());
   const al=alerts();if(al.length)out.push(sec(t('Needs attention'),`<div class="list">${al.map(x=>`<a class="alert" href="#${x.go}">${esc(x.txt)}</a>`).join('')}</div>`));
   if(!notifyOK())out.push(`<div class="sec note row sp"><span>${t('Turn on reminders to get activity, stock and review meeting reminders on this device.')}</span><button class="sm pri" data-act="notify">${t('Turn on reminders')}</button></div>`);
   const tr=Object.values(D.transfers).filter(x=>x.to===actId&&x.status==='pending');
@@ -812,7 +821,7 @@ function vDebts(){const sc=ui.scope,who=sc==='personal'?pwho():null,plan=plannin
   const out=debtsFor(sc,who,'out'),inn=debtsFor(sc,who,'in'),to=sum(out,debtLeft),ti=sum(inn,debtLeft);
   const btns=plan?[`<button class="pri" data-act="form" data-f="plandebt">${t('Plan debt repayment')}</button>`,`<button class="pri" data-act="form" data-f="plandebt" data-dir="in">${t('Plan money to receive back')}</button>`]
     :[`<button class="pri" data-act="form" data-f="paydebt">${t('Repay a debt')}</button>`,`<button class="pri" data-act="form" data-f="receive">${t('Receive money back')}</button>`,`<button data-act="form" data-f="lend">${t('Lend money')}</button>`];
-  return`<div class="sec">${phaseBanner()}</div>
+  return`${rulesCard()}<div class="sec">${phaseBanner()}</div>
   <div class="sec row sp"><h2>${t('Debts')}</h2><div class="row">${scopeSeg()}${pwhoSel()}<button class="sm" data-act="bview" data-k="">‹ ${t('Back to budget')}</button></div></div>${privNote()}
   <div class="sec row">${btns.join('')}</div>
   <div class="sec figs"><div class="fig"><span class="mut">${t('We owe')}</span><b class="${to?'neg':''}">${money(to)}</b></div><div class="fig"><span class="mut">${t('Owed to us')}</span><b>${money(ti)}</b></div><div class="fig"><span class="mut">${t('Net')}</span><b class="${ti-to<0?'neg':'pos'}">${money(ti-to)}</b></div></div>
@@ -1415,6 +1424,7 @@ const FORMS={
  alerts:{t:()=>t('Alerts'),h:()=>{const al=alerts();return al.length?`<div class="list">${al.map(x=>`<a class="alert" href="#${x.go}" data-act="close">${esc(x.txt)}</a>`).join('')}</div>`:`<p class="mut">${t('Nothing needs attention.')}</p>`},noSave:1},
  settings:{t:()=>t('Settings'),h:()=>{const r=fam?.review||{};const adm=isAdmin();return`
   <h3>${t('Language')}</h3><select name="lang">${opt('en','English',lang==='en')}${opt('sw','Kiswahili',lang==='sw')}</select>
+  ${adm?`<h3>${t('Security rules')}</h3><p class="mut">${t('If Debts or private personal spaces say “You do not have permission”, copy these rules and publish them in Firebase › Firestore Database › Rules.')}</p><button type="button" data-act="copyrules">${t('Copy the rules')}</button>`:''}
   <h3>${t('Colour')}</h3><div class="swatches">${THEMES.map(([k,c])=>`<label class="sw"><input type="radio" name="theme" value="${k}" ${(lsGet('uch-theme')||'teal')===k?'checked':''}><span style="background:${c}"></span></label>`).join('')}</div>
   <label>${t('Light or dark')}<select name="mode">${['auto','light','dark'].map(m=>opt(m,t(m==='auto'?'Follow the phone':m==='light'?'Light':'Dark'),(lsGet('uch-mode')||'auto')===m)).join('')}</select></label>
   <h3>${t('Reminders')}</h3><p class="mut">${notifyOK()?t('Reminders are on for this device.'):t('Reminders are off for this device.')}</p>${notifyOK()?'':`<button type="button" class="sm" data-act="notify">${t('Turn on reminders')}</button>`}
@@ -1541,6 +1551,7 @@ const FORMS={
    if(k==='family'){opts.headNote=String(f.get('headNote')||'').trim();opts.members=members().map(m=>({...memberInsights(m.id,F.R),note:String(f.get('mn_'+m.id)||'').trim()}));
      opts.discuss=[...A.leaks.slice(0,4).map(l=>l.title+' ('+money(l.amt)+')'),...A.over.slice(0,3).map(x=>t('Over budget')+': '+itemTitle(x.l)),A.tOwe?t('How to pay the debts')+' ('+money(A.tOwe)+')':'',A.tRecv?t('Follow up money owed to us')+' ('+money(A.tRecv)+')':'',t('Savings target for next month'),t('Next month’s plan and who does what')].filter(Boolean)}
    const blob=await makePdf(A,opts);const name=('uchumika-'+(k==='family'?'family':k==='me'?'my':'money')+'-report-'+F.R[0]+'_'+F.R[1]+'.pdf');await saveBlob(name,blob,'application/pdf');toast(t('Report ready')+': '+name)}},
+ rulestext:{t:()=>t('Security rules'),noSave:true,h:()=>`<p class="mut">${t('Select all the text below, copy it, and paste it in Firebase › Firestore Database › Rules, then press Publish.')}</p><textarea readonly rows="14" style="font:12px monospace" onfocus="this.select()">${esc(RULES)}</textarea>`},
  menu:{t:()=>t('Actions'),noSave:true,h:k=>`<div class="menu">${MENUS[k]||''}</div>`},
  confirm:{t:a=>a.t,h:a=>`<p>${esc(a.msg)}</p>`,save:async(f,a)=>a.run(),ok:a=>a.ok||t('Confirm')}
 };
@@ -1607,7 +1618,7 @@ function openForm(kind,arg,extra={}){
     if(!fm.checkValidity()){fm.reportValidity();return}
     const mons=[...fm.querySelectorAll('[data-money]')],keep=mons.map(x=>x.value);mons.forEach(x=>x.value=x.value.replace(/,/g,''));const fd=new FormData(fm);mons.forEach((x,k)=>x.value=keep[k]);const err=F.check?.(fd);if(err){$('#dlgE').textContent=err;return}
     const b=fm.querySelector('[type=submit]');b.disabled=true;b.textContent=t('Saving…');
-    try{toasted=false;await F.save(fd,it);closeForm();if(!toasted)toast(t('Saved'));sched()}catch(x){$('#dlgE').textContent=authErr(x);b.disabled=false;b.textContent=t('Save')}};
+    try{toasted=false;await F.save(fd,it);closeForm();if(!toasted)toast(t('Saved'));sched()}catch(x){if(x?.code==='permission-denied'&&(['olddebt','paydebt','plandebt','receive','lend'].includes(curForm?.kind)||rulesOld)){rulesOld=true;sched()}$('#dlgE').textContent=authErr(x)+(rulesOld&&x?.code==='permission-denied'?' '+(isAdmin()?t('The security rules in Firebase need updating — close this form and follow the steps on the Home page.'):t('The household head must update the security rules in Firebase.')):'');b.disabled=false;b.textContent=t('Save')}};
 }
 function syncSrc(){const s=$('#dlgF [name=src]');document.querySelectorAll('#dlgF .srcbox').forEach(b=>b.hidden=!s||b.dataset.src!==s.value)}
 function closeForm(){$('#ov').hidden=true;$('#dlg').innerHTML='';curForm=null}
@@ -1688,6 +1699,8 @@ document.addEventListener('click',async e=>{
   case'unswitch':lsSet('uch-as',null);render();break;
   case'scope':ui.scope=b.dataset.k;render();break;
   case'bview':ui.bview=b.dataset.k;render();scrollTo(0,0);break;
+  case'copyrules':try{await navigator.clipboard.writeText(RULES);toast(t('Rules copied. Paste them in Firebase › Firestore Database › Rules, then Publish.'))}catch(x){openForm('rulestext')}break;
+  case'rulescheck':location.reload();break;
   case'gf':ui.gf=b.dataset.k;render();break;
   case'achper':ui.achPer=b.dataset.k;render();break;
   case'achnav':ui.achDate=+b.dataset.n?shiftPeriod(ui.achPer,ui.achDate,+b.dataset.n):today();render();break;

@@ -1,10 +1,10 @@
 {
   "name": "uchumika-family-app",
-  "version": "2.9.5",
+  "version": "2.9.6",
   "private": true,
   "description": "Uchumika Family App: family budgeting, goals, meal plans and reviews",
   "scripts": {
-    "build": "esbuild src/app.js --bundle --format=esm --target=es2020 --minify --outfile=www/app.js --external:html2canvas --external:dompurify --external:canvg"
+    "build": "node scripts/rules.mjs && esbuild src/app.js --bundle --format=esm --target=es2020 --minify --outfile=www/app.js --external:html2canvas --external:dompurify --external:canvg"
   },
   "dependencies": {
     "@capacitor/android": "9.2.0",

@@ -70,6 +70,9 @@ Firebase is Google's free service for app sign-in and data. The free "Spark" pla
 17. Set the family review day under **Family › Change schedule & settings**.
 
 
+## What's new in 2.9.6
+- If the Firebase security rules are older than version 2.8, the household head sees a card on Home (and on the Debts page) with the steps and a **Copy the rules** button (also in Settings). Saving debts then explains that the rules must be published.
+
 ## What's new in 2.9.5
 - The Budget tab no longer carries unspent money forward; each month shows its own entries, with repeating items marked (“repeating, entered in …”) and others marked “this month only”. Unspent money per item is shown in Reports (money insights and PDF).
 - Simpler personal entries: one “Whose money paid?” choice (family money, my own money, or a family budget item); fields that only matter for the family are hidden in personal spaces.
